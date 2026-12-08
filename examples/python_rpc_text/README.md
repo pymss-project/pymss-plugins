@@ -27,5 +27,6 @@ packages or borrows host site-packages.
 
 Only Windows x86_64 with standard Python 3.12 has been exercised locally.
 Platform fields declare intended scope and do not establish macOS/Linux or
-packaged embedded-runtime support. Profiles are not an OS sandbox. The template
-still includes a custom static tool page; automatic host forms are a later step.
+packaged embedded-runtime support. Profiles are not an OS sandbox. The package
+has no page of its own: Studio builds its tool from the operation description
+through `form_operations`, which requires a Studio release that supports it.

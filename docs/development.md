@@ -28,7 +28,7 @@
 | 表 | 读取方 | 内容 |
 | --- | --- | --- |
 | `[tool.pymss.plugin]` | pymss（CLI、工作流、Studio Worker） | `id`、`api_version`、`requires_pymss`、`entry`、`dependencies`、`operations`、`contributions.graphs/nodes` |
-| `[tool.pymss.studio]` | Studio 与本仓库构建脚本 | SDK 与运行环境要求、`category`、`icon`、`tags`、`locales`、`views`、`runtime_packages`、`deferred_dependency_operations`、`build_script` |
+| `[tool.pymss.studio]` | Studio 与本仓库构建脚本 | SDK 与运行环境要求、`category`、`icon`、`tags`、`locales`、`form_operations`、`views`、`runtime_packages`、`deferred_dependency_operations`、`build_script` |
 
 后端公共代码使用 `pymss.plugins.kit`，不要在插件里复制协议或文件工具代码：`register_tool` 注册文件工具 Operation，`emit` 上报结构化进度（宿主通过 `report_progress(..., event=...)` 接收），`require_file`、`render_output`、`run_ffmpeg` 等处理路径与外部进程。capability、workflow node 在 `setup(plugin)` 中通过 `plugin.register_*` 注册，不在 import 时产生副作用。
 
@@ -73,6 +73,35 @@ Studio 在安装和打开页面前检查要求。官方目录生成器把它们�
 宿主先校验清单并解析插件依赖，只有通过解析的插件才会在实际加载时激活组件目录。导入或注册失败时，撤销本次新增的组件路径，并按完整包树清理本次导入的组件模块及其新增子模块，避免父子模块缓存失配；激活前已有的路径与模块保留。
 
 `deferred_dependency_operations` 单独控制哪些 Operation 可以延迟依赖校验，适用于操作自身负责检查组件并返回安装引导的场景。它不决定加载哪些可选组件。ASR 只为 `pymss.asr.tool` 延迟校验；`pymss.asr.transcribe` 仍校验所需依赖，但两者共享包级声明的已安装组件。
+
+## Studio 表单工具
+
+只需要输入文件、参数和输出目录的操作不必编写页面。在 `[tool.pymss.studio]` 中列出操作，Studio 会在工具页按操作描述生成表单，并负责文件选择与拖放、参数校验、设置记忆、进度、取消和结果展示：
+
+```toml
+[tool.pymss.studio]
+form_operations = ["example.rust_text.normalize"]
+category = "convert"
+```
+
+- 列出 1 至 8 个本插件声明的操作，不得重复；多个操作在同一表单中切换。视图 ID `form` 保留给该入口，`[[tool.pymss.studio.views]]` 不得使用。
+- 只有表单、没有页面的插件不需要 `sdk_version` 与 `required_capabilities`。不支持 `form_operations` 的旧版 Studio 会忽略该键，插件仍可安装和在工作流中使用，但不显示工具入口。
+- 表单支持 `audio` 与 `file` 输入端口，以及 `number`、`integer`、`string`、`boolean` 参数；包含其他输入类型或参数类型的操作会显示为不受支持，此时应提供自定义页面。
+- 音频输出保存为 `<输入文件名>_<操作 ID 最后一段>.wav`；有多个音频输出时追加输出端口名。
+
+参数名称、说明、顺序、步长和单位写在 Operation 描述中（`title`、`description`、`x-pymss.order`、`x-pymss.step`、`x-pymss.unit`），词汇见 pymss 插件文档。界面文案按语言写在 `locales.<语言>.fields`，未提供的条目逐项回退到英文，再回退到描述本身：
+
+```toml
+[tool.pymss.studio.locales."zh-CN".fields."example.rust_text.normalize".inputs.source]
+title = "文本文件"
+description = "需要转换的 UTF-8 文本文件。"
+
+[tool.pymss.studio.locales."zh-CN".fields."example.rust_text.normalize".params.line_ending]
+title = "换行符"
+options = { lf = "LF（macOS、Linux）", crlf = "CRLF（Windows）" }
+```
+
+`fields` 下的分组只能是 `params`、`inputs`、`outputs`，条目必须对应操作实际声明的参数或端口；`options` 只用于参数，键必须是该参数的字符串 `enum` 值。文案长度为 1 至 500 个字符。生成操作描述快照时会校验 `form_operations`、`x-pymss` 和 `fields` 引用，错误会使导出失败；Studio 运行时则忽略无效条目并保留表单可用。`fields` 只随已安装插件读取，不写入 `registry.json`。
 
 ## 插件语言文件
 
@@ -174,9 +203,9 @@ SDK 中的运行时组件和模型管理目前有具体支持范围，例如 Fun
 
 ## Rust / 原生命令开发入口（尚未发布）
 
-`examples/rust_text` 验证了用 Rust CLI 接入同一个 Operation、工作流和 Studio 页面。核心算法使用 Rust 标准库；包内 `setup()` 通过公共 `register_commands` 读取声明，不自行编写子进程胶水。详细构建与执行约定见 [示例说明](../examples/rust_text/README.md)。
+`examples/rust_text` 验证了用 Rust CLI 接入同一个 Operation、工作流和 Studio 表单工具。核心算法使用 Rust 标准库；包内 `setup()` 通过公共 `register_commands` 读取声明，不自行编写子进程胶水。详细构建与执行约定见 [示例说明](../examples/rust_text/README.md)。
 
-此能力依赖尚未发布的 pymss command adapter 和支持 `files.pickFile` 的 Studio。PyPI pymss 2.2.0 不包含它，不能仅把示例加入正式目录后要求现有用户安装。当前 `format_version = 1` 是独立命令描述格式，现有 `api_version = 2` 和 SDK 1 保持兼容。
+此能力依赖尚未发布的 pymss command adapter 和支持 `form_operations` 的 Studio。PyPI pymss 2.2.0 不包含它，不能仅把示例加入正式目录后要求现有用户安装。当前 `format_version = 1` 是独立命令描述格式，现有 `api_version = 2` 保持兼容。
 
 普通用户安装应使用已经构建的对应平台程序包。示例构建脚本只供开发者显式执行，安装器不会自动安装 Rust、运行 Cargo 或编译源码。目标映射不代表六个平台都已有发布物；目前只有 Windows x86_64 的本地调用链证据，其他目标仍待实际构建、系统依赖、签名和运行验证。
 

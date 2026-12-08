@@ -47,6 +47,55 @@ class OperationMetadataTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_snapshot(self.package, self.project, [{**self.spec, "default": float("nan")}])
 
+    def test_studio_form_declarations_are_checked_against_descriptions(self):
+        spec = {**self.spec, "inputs": {"audio": {"type": "audio"}}, "outputs": {"audio": {"type": "audio"}}, "params": {
+            "type": "object", "properties": {
+                "gain": {"type": "number", "x-pymss": {"order": 1, "step": 0.5, "unit": "dB"}},
+                "passes": {"type": "integer", "x-pymss": {"step": 1}},
+                "mode": {"type": "string", "enum": ["fast", "fine"]},
+            },
+        }}
+        fields = {"alice.tool.process": {
+            "params": {"gain": {"title": "增益"}, "mode": {"options": {"fast": "快速"}}},
+            "inputs": {"audio": {"title": "输入音频", "description": "待处理的音频。"}},
+            "outputs": {"audio": {"title": "输出音频"}},
+        }}
+
+        def project(studio):
+            return {**self.project, "tool": {"pymss": {**self.project["tool"]["pymss"], "studio": studio}}}
+
+        def with_hints(name, hints):
+            properties = {**spec["params"]["properties"], name: {**spec["params"]["properties"][name], "x-pymss": hints}}
+            return {**spec, "params": {**spec["params"], "properties": properties}}
+
+        valid = {"form_operations": ["alice.tool.process"], "locales": {"zh-CN": {"title": "工具", "fields": fields}}}
+        build_snapshot(self.package, project(valid), [spec])
+        invalid_studio = {
+            "undeclared": {"form_operations": ["alice.tool.other"]},
+            "8 unique": {"form_operations": ["alice.tool.process", "alice.tool.process"]},
+            "reserved": {"form_operations": ["alice.tool.process"], "views": [{"id": "form"}]},
+            "not declared by the plugin": {"locales": {"en": {"fields": {"alice.tool.other": {}}}}},
+            "only params": {"locales": {"en": {"fields": {"alice.tool.process": {"widgets": {}}}}}},
+            "field is not declared": {"locales": {"en": {"fields": {"alice.tool.process": {"params": {"missing": {"title": "Missing"}}}}}}},
+            "enum values": {"locales": {"en": {"fields": {"alice.tool.process": {"params": {"mode": {"options": {"slow": "Slow"}}}}}}}},
+            "supports only description, title": {"locales": {"en": {"fields": {"alice.tool.process": {"inputs": {"audio": {"options": {}}}}}}}},
+            "500 characters": {"locales": {"en": {"fields": {"alice.tool.process": {"params": {"gain": {"title": " "}}}}}}},
+        }
+        for message, studio in invalid_studio.items():
+            with self.subTest(studio=message), self.assertRaisesRegex(ValueError, message):
+                build_snapshot(self.package, project(studio), [spec])
+        invalid_hints = {
+            "supports only": with_hints("gain", {"widget": "slider"}),
+            "order": with_hints("gain", {"order": "first"}),
+            "step": with_hints("passes", {"step": 0.5}),
+            "positive step": with_hints("gain", {"step": 0}),
+            "numeric parameter": with_hints("mode", {"unit": "x"}),
+            "16 characters": with_hints("gain", {"unit": "u" * 17}),
+        }
+        for message, description in invalid_hints.items():
+            with self.subTest(hints=message), self.assertRaisesRegex(ValueError, message):
+                build_snapshot(self.package, self.project, [description])
+
     def test_line_endings_are_normalized_for_extensionless_and_other_text_files(self):
         paths = [self.package / name for name in ("README", "command.sh", "defaults.JSON")]
         for path in paths:

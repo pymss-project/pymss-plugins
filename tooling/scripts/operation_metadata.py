@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import stat
@@ -11,6 +12,11 @@ from typing import Any
 MAX_SOURCE_BYTES = 64 * 1024 * 1024
 MAX_SOURCE_FILES = 5000
 MAX_METADATA_BYTES = 2 * 1024 * 1024
+FORM_OPERATION_LIMIT = 8
+FIELD_TEXT_LIMIT = 500
+UNIT_LIMIT = 16
+_HINT_KEYS = {"order", "step", "unit"}
+_FIELD_GROUPS = {"params", "inputs", "outputs"}
 _IGNORED_DIRS = {".git", ".studio-deps", "__pycache__", "node_modules", ".venv", "venv", ".tmp", ".cache", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
 
 
@@ -57,6 +63,7 @@ def build_snapshot(directory: Path, project: dict[str, Any], descriptions: list[
     actual = [operation["id"] for operation in descriptions]
     if len(actual) != len(set(actual)) or len(declared) != len(set(declared)) or set(actual) != set(declared):
         raise ValueError(f"Operation descriptions do not match the manifest: {plugin['id']}")
+    validate_presentation(project, descriptions)
     value = {
         "formatVersion": 1, "pluginApiVersion": 2, "pluginId": plugin["id"],
         "pluginVersion": project["project"]["version"], "sourceDigest": source_digest(directory),
@@ -65,6 +72,90 @@ def build_snapshot(directory: Path, project: dict[str, Any], descriptions: list[
     if len(render_snapshot(value).encode("utf-8")) > MAX_METADATA_BYTES:
         raise ValueError("Operation descriptions exceed metadata limits")
     return value
+
+
+def validate_presentation(project: dict[str, Any], descriptions: list[dict[str, Any]]) -> None:
+    """Check Studio form declarations against the registered descriptions.
+
+    Studio ignores invalid presentation data at runtime; the build rejects it so
+    that published packages never depend on that tolerance.
+    """
+    studio = project["tool"]["pymss"].get("studio", {})
+    operations = {operation["id"]: operation for operation in descriptions}
+    for operation in descriptions:
+        properties = operation.get("params", {}).get("properties", {})
+        for name, schema in properties.items():
+            if "x-pymss" in schema:
+                _validate_hints(f"{operation['id']}: params.{name}", schema)
+
+    forms = studio.get("form_operations")
+    if forms is not None:
+        if (not isinstance(forms, list) or not 1 <= len(forms) <= FORM_OPERATION_LIMIT
+                or not all(isinstance(value, str) for value in forms) or len(set(forms)) != len(forms)):
+            raise ValueError(f"form_operations must list 1 to {FORM_OPERATION_LIMIT} unique operation ids")
+        unknown = sorted(set(forms) - operations.keys())
+        if unknown:
+            raise ValueError("form_operations references undeclared operations: " + ", ".join(unknown))
+        if any(isinstance(view, dict) and view.get("id") == "form" for view in studio.get("views", [])):
+            raise ValueError("Studio view id 'form' is reserved for form_operations")
+
+    for language, locale in studio.get("locales", {}).items():
+        fields = locale.get("fields") if isinstance(locale, dict) else None
+        if fields is None:
+            continue
+        if not isinstance(fields, dict):
+            raise ValueError(f"locales.{language}.fields must be a table")
+        for operation_id, groups in fields.items():
+            prefix = f"locales.{language}.fields.{operation_id}"
+            operation = operations.get(operation_id)
+            if operation is None:
+                raise ValueError(f"{prefix}: operation is not declared by the plugin")
+            if not isinstance(groups, dict) or set(groups) - _FIELD_GROUPS:
+                raise ValueError(f"{prefix}: only params, inputs and outputs tables are allowed")
+            for group, entries in groups.items():
+                declared = operation.get("params", {}).get("properties", {}) if group == "params" else operation.get(group, {})
+                if not isinstance(entries, dict):
+                    raise ValueError(f"{prefix}.{group} must be a table")
+                for name, entry in entries.items():
+                    _validate_field_text(f"{prefix}.{group}.{name}", entry, declared.get(name), allow_options=group == "params")
+
+
+def _validate_hints(prefix: str, schema: dict[str, Any]) -> None:
+    hints = schema["x-pymss"]
+    if not isinstance(hints, dict) or set(hints) - _HINT_KEYS:
+        raise ValueError(f"{prefix}: x-pymss supports only {', '.join(sorted(_HINT_KEYS))}")
+    numeric = schema.get("type") in {"number", "integer"}
+
+    def finite(value: Any) -> bool:
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+    if "order" in hints and not finite(hints["order"]):
+        raise ValueError(f"{prefix}: x-pymss.order must be a finite number")
+    if "step" in hints:
+        step = hints["step"]
+        if not numeric or not finite(step) or step <= 0 or (schema["type"] == "integer" and step != int(step)):
+            raise ValueError(f"{prefix}: x-pymss.step must be a positive step of a numeric parameter")
+    if "unit" in hints:
+        unit = hints["unit"]
+        if not numeric or not isinstance(unit, str) or not unit.strip() or len(unit) > UNIT_LIMIT:
+            raise ValueError(f"{prefix}: x-pymss.unit must be 1 to {UNIT_LIMIT} characters on a numeric parameter")
+
+
+def _validate_field_text(prefix: str, entry: Any, declared: Any, *, allow_options: bool) -> None:
+    if not isinstance(declared, dict):
+        raise ValueError(f"{prefix}: field is not declared by the operation")
+    allowed = {"title", "description", "options"} if allow_options else {"title", "description"}
+    if not isinstance(entry, dict) or not entry or set(entry) - allowed:
+        raise ValueError(f"{prefix}: supports only {', '.join(sorted(allowed))}")
+    texts = [entry[key] for key in ("title", "description") if key in entry]
+    options = entry.get("options")
+    if options is not None:
+        choices = declared.get("enum")
+        if not isinstance(options, dict) or not isinstance(choices, list) or not set(options) <= {str(choice) for choice in choices if isinstance(choice, str)}:
+            raise ValueError(f"{prefix}: options must label string enum values of the parameter")
+        texts.extend(options.values())
+    if not all(isinstance(text, str) and text.strip() and len(text) <= FIELD_TEXT_LIMIT for text in texts):
+        raise ValueError(f"{prefix}: text must be 1 to {FIELD_TEXT_LIMIT} characters")
 
 
 def render_snapshot(value: dict[str, Any]) -> str:

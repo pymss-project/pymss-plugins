@@ -18,7 +18,7 @@ class PluginPresentationTests(unittest.TestCase):
                 self.assertEqual(entry['version'], project['project']['version'])
                 self.assertIn(metadata['category'], {'convert', 'analyze', 'recognize', 'edit'})
                 self.assertEqual(entry['category'], metadata['category'])
-                self.assertEqual(entry['locales'], metadata['locales'])
+                self.assertEqual(entry['locales'], {language: {key: text for key, text in value.items() if key != 'fields'} for language, value in metadata['locales'].items()})
                 for locale in ['en', 'zh-CN']:
                     self.assertTrue(metadata['locales'][locale]['title'])
                     self.assertTrue(metadata['locales'][locale]['description'])

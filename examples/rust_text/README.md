@@ -5,23 +5,25 @@ Rust program. It exercises the experimental command adapter through pymss's
 existing v2 plugin API. It is not listed in the official catalog or bundled
 with Studio.
 
-Requires pymss 2.3.0 or newer for `register_commands` and `FileArtifact`,
-and a Studio build that advertises `files.pickFile`. `setup()` also checks
-that the command registration helper is available.
+Requires pymss 2.3.0 or newer for `register_commands` and `FileArtifact`.
+Its Studio tool is generated from the operation description and needs a Studio
+release that supports `form_operations`. `setup()` also checks that the command
+registration helper is available.
 
 ## Package responsibilities
 
 - `native/main.rs`: the algorithm and existing CLI argument contract. It uses
   only Rust's standard library and does not link to Python or pymss.
 - `pyproject.toml`: the Operation schema, argv mapping, platform executables,
-  graph contribution and Studio permissions.
+  graph contribution, the Studio form declaration and its localized field text.
 - `__init__.py`: one call to `register_commands`; it contains no subprocess or
   algorithm wrapper.
-- `ui/index.html`: a small SDK page using a generic file picker, an output
-  directory, task notifications, cancellation and a file result.
+The package has no page of its own. Studio renders the file input, the
+line-ending choice, the output directory, progress, cancellation and the file
+result from `form_operations`.
 
 Command declarations have `format_version = 1`; this is independent of
-`api_version = 2` and `sdk_version = 1`. The command adapter is still experimental.
+`api_version = 2`. The command adapter is still experimental.
 Keeping this compatibility entry does not mean a new language requires a new
 plugin API version.
 
@@ -61,7 +63,7 @@ The result contains a file descriptor with `kind`, `path` and `mediaType`.
 feed another file command and is recorded as a persistent graph result.
 
 Install the built local directory through Studio's existing plugin manager to
-open its tool page. The program is never launched just to describe the
+open its tool form. The program is never launched just to describe the
 operation. Registration checks that the current platform's executable exists.
 
 ## Execution and callback boundaries
@@ -78,7 +80,7 @@ text files are valid. Native code runs with user permissions; the staging
 directory and SDK permissions are not an OS sandbox.
 
 The adapter reports start and publication stages through `OperationContext`;
-the page observes them through the existing task progress callback. Raw native
+Studio shows them as task progress. Raw native
 stdout/stderr are bounded diagnostic tails, never trusted Worker messages.
 This command adapter does **not** provide arbitrary callback functions,
 structured progress from an unmodified CLI, reverse host requests, application

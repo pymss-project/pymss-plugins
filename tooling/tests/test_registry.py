@@ -113,6 +113,28 @@ sdk_version = 1
             with self.assertRaisesRegex(ValueError, "sdk_version"):
                 render_registry(root)
 
+    def test_form_field_text_stays_out_of_the_catalog(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = self._catalog_root(temporary, {"form": '''
+[project]
+version = "1.0.0"
+[tool.pymss.plugin]
+id = "example.form"
+api_version = 2
+[[tool.pymss.plugin.operations]]
+id = "example.form.run"
+[tool.pymss.studio]
+form_operations = ["example.form.run"]
+[tool.pymss.studio.locales.en]
+title = "Form"
+description = "Run the form operation."
+[tool.pymss.studio.locales.en.fields."example.form.run".params.gain]
+title = "Gain"
+'''})
+            row = render_registry(root)["example.form"]
+            self.assertEqual(row["locales"], {"en": {"title": "Form", "description": "Run the form operation."}})
+            self.assertIsNone(row["requirements"]["sdkVersion"])
+
     def test_plugins_without_studio_keep_manifest_checks(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = self._catalog_root(temporary, {"provider": '''

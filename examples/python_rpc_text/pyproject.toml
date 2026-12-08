@@ -62,24 +62,37 @@ filename = "normalized.txt"
 media_type = "text/plain"
 
 [tool.pymss.studio]
-sdk_version = 1
+form_operations = ["example.python_rpc_text.normalize"]
 category = "convert"
 platforms = ["win32", "darwin", "linux"]
 architectures = ["x86_64", "arm64"]
-required_capabilities = ["app.info", "files.pickFile", "files.pickDirectory", "files.reveal", "operations.describe", "operations.start", "operations.cancel"]
 
 [tool.pymss.studio.locales.en]
 title = "Text conversion"
 description = "Convert UTF-8 text to LF or CRLF line endings."
 
+[tool.pymss.studio.locales.en.fields."example.python_rpc_text.normalize".inputs.source]
+title = "Text file"
+description = "UTF-8 text file to convert."
+
+[tool.pymss.studio.locales.en.fields."example.python_rpc_text.normalize".params.line_ending]
+title = "Line endings"
+options = { lf = "LF (macOS, Linux)", crlf = "CRLF (Windows)" }
+
+[tool.pymss.studio.locales.en.fields."example.python_rpc_text.normalize".outputs.document]
+title = "Converted text"
+
 [tool.pymss.studio.locales."zh-CN"]
 title = "文本转换"
 description = "将 UTF-8 文本转换为 LF 或 CRLF 换行。"
 
-[[tool.pymss.studio.views]]
-id = "tool"
-title = "Text conversion"
-entry = "ui/index.html"
-placements = ["tool"]
-operation = "example.python_rpc_text.normalize"
-permissions = ["app.info", "files.pickFile", "files.pickDirectory", "files.reveal", "operations.describe", "operations.start", "operations.cancel"]
+[tool.pymss.studio.locales."zh-CN".fields."example.python_rpc_text.normalize".inputs.source]
+title = "文本文件"
+description = "需要转换的 UTF-8 文本文件。"
+
+[tool.pymss.studio.locales."zh-CN".fields."example.python_rpc_text.normalize".params.line_ending]
+title = "换行符"
+options = { lf = "LF（macOS、Linux）", crlf = "CRLF（Windows）" }
+
+[tool.pymss.studio.locales."zh-CN".fields."example.python_rpc_text.normalize".outputs.document]
+title = "转换后的文本"

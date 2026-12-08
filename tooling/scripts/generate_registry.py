@@ -61,7 +61,9 @@ def render_registry(root: Path = ROOT, *, ref: str | None = None, release: bool 
             "requires_pymss": plugin.get("requires_pymss"),
             "operations": [operation["id"] for operation in plugin.get("operations", [])],
             "description": locales.get("en", {}).get("description") or project.get("description", ""),
-            "tags": tags, "category": studio.get("category"), "locales": locales,
+            "tags": tags, "category": studio.get("category"),
+            # Form field text is read from the installed package, not the catalog.
+            "locales": {language: {key: text for key, text in value.items() if key != "fields"} for language, value in locales.items()},
             "requirements": studio_requirements(studio),
         }
     return catalog
