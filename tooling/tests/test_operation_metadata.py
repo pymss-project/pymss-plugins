@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 from tooling.scripts.generate_operation_metadata import ROOT, main, render_metadata
-from tooling.scripts.operation_metadata import build_snapshot, render_snapshot, source_digest, validate_snapshot
+from tooling.scripts.operation_metadata import build_snapshot, render_snapshot, source_digest, validate_presentation, validate_snapshot
 
 
 class OperationMetadataTests(unittest.TestCase):
@@ -53,10 +53,11 @@ class OperationMetadataTests(unittest.TestCase):
                 "gain": {"type": "number", "x-pymss": {"order": 1, "step": 0.5, "unit": "dB"}},
                 "passes": {"type": "integer", "x-pymss": {"step": 1}},
                 "mode": {"type": "string", "enum": ["fast", "fine"]},
+                "rate": {"type": "number", "enum": [0.5, 1.0, 2]},
             },
         }}
         fields = {"alice.tool.process": {
-            "params": {"gain": {"title": "增益"}, "mode": {"options": {"fast": "快速"}}},
+            "params": {"gain": {"title": "增益"}, "mode": {"options": {"fast": "快速"}}, "rate": {"options": {"0.5": "半速", "1": "原速"}}},
             "inputs": {"audio": {"title": "输入音频", "description": "待处理的音频。"}},
             "outputs": {"audio": {"title": "输出音频"}},
         }}
@@ -80,6 +81,9 @@ class OperationMetadataTests(unittest.TestCase):
             "enum values": {"locales": {"en": {"fields": {"alice.tool.process": {"params": {"mode": {"options": {"slow": "Slow"}}}}}}}},
             "supports only description, title": {"locales": {"en": {"fields": {"alice.tool.process": {"inputs": {"audio": {"options": {}}}}}}}},
             "must be tables": {"locales": ["en"]},
+            "supports only title": {"locales": {"en": {"fields": {"alice.tool.process": {"outputs": {"audio": {"description": "Unused"}}}}}}},
+            "options must label": {"locales": {"en": {"fields": {"alice.tool.process": {"params": {"mode": {"options": {}}}}}}}},
+            "views must be an array": {"form_operations": ["alice.tool.process"], "views": 5},
             "500 characters": {"locales": {"en": {"fields": {"alice.tool.process": {"params": {"gain": {"title": " "}}}}}}},
         }
         for message, studio in invalid_studio.items():
@@ -97,6 +101,30 @@ class OperationMetadataTests(unittest.TestCase):
         for message, description in invalid_hints.items():
             with self.subTest(hints=message), self.assertRaisesRegex(ValueError, message):
                 build_snapshot(self.package, self.project, [description])
+        # A listed operation must be one Studio can render as a form.
+        unrenderable = {
+            "input request must be an audio or file port": {**spec, "inputs": {"request": {"type": "object"}}},
+            "choices of its own type": {**spec, "params": {"type": "object", "properties": {"mode": {"type": "string", "enum": [1, 2]}}}},
+        }
+        for message, description in unrenderable.items():
+            with self.subTest(form=message), self.assertRaisesRegex(ValueError, message):
+                build_snapshot(self.package, project({"form_operations": ["alice.tool.process"]}), [description])
+        build_snapshot(self.package, project({}), [unrenderable["choices of its own type"]])
+
+    def test_example_form_declarations_match_their_operations(self):
+        checked = []
+        for directory in sorted((ROOT / "examples").iterdir()):
+            path = directory / "pyproject.toml"
+            project = tomllib.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+            if "form_operations" not in project.get("tool", {}).get("pymss", {}).get("studio", {}):
+                continue
+            with self.subTest(example=directory.name):
+                tables = project["tool"]["pymss"]
+                declared = [*tables.get("commands", {}).get("operations", []), *tables.get("rpc_process", {}).get("operations", [])]
+                descriptions = [{key: operation.get(key, {}) for key in ("inputs", "params", "outputs")} | {"id": operation["id"]} for operation in declared]
+                validate_presentation(project, descriptions)
+                checked.append(directory.name)
+        self.assertIn("rust_text", checked)
 
     def test_line_endings_are_normalized_for_extensionless_and_other_text_files(self):
         paths = [self.package / name for name in ("README", "command.sh", "defaults.JSON")]

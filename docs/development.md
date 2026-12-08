@@ -86,7 +86,7 @@ category = "convert"
 
 - 列出 1 至 8 个本插件声明的操作，不得重复；多个操作在同一表单中切换。视图 ID `form` 保留给该入口，`[[tool.pymss.studio.views]]` 不得使用。
 - 只有表单、没有页面的插件不需要 `sdk_version` 与 `required_capabilities`。不支持 `form_operations` 的旧版 Studio 会忽略该键，插件仍可安装和在工作流中使用，但不显示工具入口。
-- 表单支持 `audio` 与 `file` 输入端口，以及 `number`、`integer`、`string`、`boolean` 参数；包含其他输入类型或参数类型的操作会显示为不受支持，此时应提供自定义页面。
+- 表单支持 `audio` 与 `file` 输入端口，以及 `number`、`integer`、`string`、`boolean` 参数；`enum` 取值须与参数类型一致。不满足这些条件的操作不能列入 `form_operations`，生成操作描述快照时会报错，应改用自定义页面。
 - 音频输出保存为 `<输入文件名>_<操作 ID 最后一段>.wav`；有多个音频输出时追加输出端口名。
 
 参数与端口的名称、说明、顺序，以及数值参数的步长和单位写在 Operation 描述中（`title`、`description`、`x-pymss.order`、`x-pymss.step`、`x-pymss.unit`），词汇见 pymss 插件文档。界面文案按语言写在 `locales.<语言>.fields`，未提供的条目逐项回退到英文，再回退到描述本身：
@@ -101,7 +101,7 @@ title = "换行符"
 options = { lf = "LF（macOS、Linux）", crlf = "CRLF（Windows）" }
 ```
 
-`fields` 下的分组只能是 `params`、`inputs`、`outputs`，条目必须对应操作实际声明的参数或端口；`options` 只用于参数，键必须是该参数的字符串 `enum` 值。文案长度为 1 至 500 个字符。生成操作描述快照时会校验 `form_operations`、`x-pymss` 和 `fields` 引用，错误会使导出失败。Studio 运行时对无效的 `form_operations` 不显示工具入口并报告原因；无效的 `x-pymss` 与 `fields` 条目会被忽略，超长文案会被截断，表单仍可使用。`fields` 只随已安装插件读取，不写入 `registry.json`。
+`fields` 下的分组只能是 `params`、`inputs`、`outputs`，条目必须对应操作实际声明的参数或端口。参数与输入可写 `title`、`description`，输出只显示 `title`；`options` 只用于参数，键为 `enum` 值的文本形式（数值写作 `"0.5"`、`"1"`）。文案长度为 1 至 500 个字符。生成操作描述快照时会校验 `form_operations`、`x-pymss` 和 `fields` 引用，错误会使导出失败。Studio 运行时对无效的 `form_operations` 不显示工具入口并报告原因；无效的 `x-pymss` 与 `fields` 条目会被忽略，超长文案会被截断，表单仍可使用。`fields` 只随已安装插件读取，不写入 `registry.json`。
 
 ## 插件语言文件
 
