@@ -89,7 +89,7 @@ category = "convert"
 - 表单支持 `audio` 与 `file` 输入端口，以及 `number`、`integer`、`string`、`boolean` 参数；包含其他输入类型或参数类型的操作会显示为不受支持，此时应提供自定义页面。
 - 音频输出保存为 `<输入文件名>_<操作 ID 最后一段>.wav`；有多个音频输出时追加输出端口名。
 
-参数名称、说明、顺序、步长和单位写在 Operation 描述中（`title`、`description`、`x-pymss.order`、`x-pymss.step`、`x-pymss.unit`），词汇见 pymss 插件文档。界面文案按语言写在 `locales.<语言>.fields`，未提供的条目逐项回退到英文，再回退到描述本身：
+参数与端口的名称、说明、顺序，以及数值参数的步长和单位写在 Operation 描述中（`title`、`description`、`x-pymss.order`、`x-pymss.step`、`x-pymss.unit`），词汇见 pymss 插件文档。界面文案按语言写在 `locales.<语言>.fields`，未提供的条目逐项回退到英文，再回退到描述本身：
 
 ```toml
 [tool.pymss.studio.locales."zh-CN".fields."example.rust_text.normalize".inputs.source]
@@ -101,7 +101,7 @@ title = "换行符"
 options = { lf = "LF（macOS、Linux）", crlf = "CRLF（Windows）" }
 ```
 
-`fields` 下的分组只能是 `params`、`inputs`、`outputs`，条目必须对应操作实际声明的参数或端口；`options` 只用于参数，键必须是该参数的字符串 `enum` 值。文案长度为 1 至 500 个字符。生成操作描述快照时会校验 `form_operations`、`x-pymss` 和 `fields` 引用，错误会使导出失败；Studio 运行时则忽略无效条目并保留表单可用。`fields` 只随已安装插件读取，不写入 `registry.json`。
+`fields` 下的分组只能是 `params`、`inputs`、`outputs`，条目必须对应操作实际声明的参数或端口；`options` 只用于参数，键必须是该参数的字符串 `enum` 值。文案长度为 1 至 500 个字符。生成操作描述快照时会校验 `form_operations`、`x-pymss` 和 `fields` 引用，错误会使导出失败。Studio 运行时对无效的 `form_operations` 不显示工具入口并报告原因；无效的 `x-pymss` 与 `fields` 条目会被忽略，超长文案会被截断，表单仍可使用。`fields` 只随已安装插件读取，不写入 `registry.json`。
 
 ## 插件语言文件
 

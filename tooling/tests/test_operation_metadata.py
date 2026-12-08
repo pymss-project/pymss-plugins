@@ -48,7 +48,7 @@ class OperationMetadataTests(unittest.TestCase):
             build_snapshot(self.package, self.project, [{**self.spec, "default": float("nan")}])
 
     def test_studio_form_declarations_are_checked_against_descriptions(self):
-        spec = {**self.spec, "inputs": {"audio": {"type": "audio"}}, "outputs": {"audio": {"type": "audio"}}, "params": {
+        spec = {**self.spec, "inputs": {"audio": {"type": "audio", "x-pymss": {"order": 1}}}, "outputs": {"audio": {"type": "audio"}}, "params": {
             "type": "object", "properties": {
                 "gain": {"type": "number", "x-pymss": {"order": 1, "step": 0.5, "unit": "dB"}},
                 "passes": {"type": "integer", "x-pymss": {"step": 1}},
@@ -79,6 +79,7 @@ class OperationMetadataTests(unittest.TestCase):
             "field is not declared": {"locales": {"en": {"fields": {"alice.tool.process": {"params": {"missing": {"title": "Missing"}}}}}}},
             "enum values": {"locales": {"en": {"fields": {"alice.tool.process": {"params": {"mode": {"options": {"slow": "Slow"}}}}}}}},
             "supports only description, title": {"locales": {"en": {"fields": {"alice.tool.process": {"inputs": {"audio": {"options": {}}}}}}}},
+            "must be tables": {"locales": ["en"]},
             "500 characters": {"locales": {"en": {"fields": {"alice.tool.process": {"params": {"gain": {"title": " "}}}}}}},
         }
         for message, studio in invalid_studio.items():
@@ -91,6 +92,7 @@ class OperationMetadataTests(unittest.TestCase):
             "positive step": with_hints("gain", {"step": 0}),
             "numeric parameter": with_hints("mode", {"unit": "x"}),
             "16 characters": with_hints("gain", {"unit": "u" * 17}),
+            "inputs.audio": {**spec, "inputs": {"audio": {"type": "audio", "x-pymss": {"step": 1}}}},
         }
         for message, description in invalid_hints.items():
             with self.subTest(hints=message), self.assertRaisesRegex(ValueError, message):

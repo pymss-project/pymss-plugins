@@ -81,12 +81,16 @@ def validate_presentation(project: dict[str, Any], descriptions: list[dict[str, 
     that published packages never depend on that tolerance.
     """
     studio = project["tool"]["pymss"].get("studio", {})
+    locales = studio.get("locales", {}) if isinstance(studio, dict) else None
+    if not isinstance(locales, dict):
+        raise ValueError("Studio metadata and its locales must be tables")
     operations = {operation["id"]: operation for operation in descriptions}
     for operation in descriptions:
-        properties = operation.get("params", {}).get("properties", {})
-        for name, schema in properties.items():
-            if "x-pymss" in schema:
-                _validate_hints(f"{operation['id']}: params.{name}", schema)
+        groups = {"params": operation.get("params", {}).get("properties", {}), "inputs": operation.get("inputs", {}), "outputs": operation.get("outputs", {})}
+        for group, entries in groups.items():
+            for name, schema in entries.items() if isinstance(entries, dict) else ():
+                if isinstance(schema, dict) and "x-pymss" in schema:
+                    _validate_hints(f"{operation['id']}: {group}.{name}", schema)
 
     forms = studio.get("form_operations")
     if forms is not None:
@@ -99,7 +103,7 @@ def validate_presentation(project: dict[str, Any], descriptions: list[dict[str, 
         if any(isinstance(view, dict) and view.get("id") == "form" for view in studio.get("views", [])):
             raise ValueError("Studio view id 'form' is reserved for form_operations")
 
-    for language, locale in studio.get("locales", {}).items():
+    for language, locale in locales.items():
         fields = locale.get("fields") if isinstance(locale, dict) else None
         if fields is None:
             continue

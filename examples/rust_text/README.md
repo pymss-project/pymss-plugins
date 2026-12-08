@@ -18,6 +18,7 @@ registration helper is available.
   graph contribution, the Studio form declaration and its localized field text.
 - `__init__.py`: one call to `register_commands`; it contains no subprocess or
   algorithm wrapper.
+
 The package has no page of its own. Studio renders the file input, the
 line-ending choice, the output directory, progress, cancellation and the file
 result from `form_operations`.
