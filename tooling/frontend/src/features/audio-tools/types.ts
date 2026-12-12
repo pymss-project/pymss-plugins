@@ -1,6 +1,6 @@
 import type { Component } from 'vue'
 
-export type AudioToolKey = 'convert' | 'merge' | 'sdr' | 'midi' | 'inspect' | 'slicer' | 'asr' | 'loudness' | 'tempo_key'
+export type AudioToolKey = 'convert' | 'merge' | 'sdr' | 'midi' | 'inspect' | 'slicer' | 'asr' | 'loudness' | 'tempo_key' | 'trim'
 export type AudioToolCategory = 'convert' | 'analyze' | 'recognize' | 'edit'
 
 export type AudioToolPhase =
@@ -90,6 +90,11 @@ export type SlicerResult = AudioToolResultBase & {
   operation: 'slicer'; sourceCount: number; segments: SliceSegment[]; keptDuration: number
   processedInputs?: string[]
 }
+export type TrimItem = { sourcePath: string; outputPath: string; start: number; end: number; duration: number; sourceDuration?: number; headTrimmed?: number; tailTrimmed?: number }
+export type TrimResult = AudioToolResultBase & {
+  operation: 'trim'; sourceCount: number; trimmed: TrimItem[]; keptDuration: number
+  processedInputs?: string[]
+}
 export type AsrSentence = { start: number; end: number; text: string }
 export type AsrResult = AudioToolResultBase & {
   operation: 'asr'; text: string; sentences: AsrSentence[]; segmentCount: number
@@ -97,7 +102,7 @@ export type AsrResult = AudioToolResultBase & {
 }
 export type TempoKeyItem = { path: string; fileName: string; bpm: number; key: string; duration: number }
 export type TempoKeyResult = AudioToolResultBase & { operation: 'tempo_key'; items: TempoKeyItem[] }
-export type AudioToolResult = TempoKeyResult | ConvertResult | LoudnessResult | MergeResult | SdrResult | MidiResult | MidiBpmResult | InspectResult | SlicerResult | AsrResult
+export type AudioToolResult = TempoKeyResult | ConvertResult | LoudnessResult | MergeResult | SdrResult | MidiResult | MidiBpmResult | InspectResult | SlicerResult | AsrResult | TrimResult
 
 export type AudioToolProgress = { completed: number; total: number; current: string; phase: AudioToolPhase }
 export type AudioToolLogEntry = AudioToolProgress & {

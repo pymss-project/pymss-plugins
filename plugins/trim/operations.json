@@ -1,0 +1,30 @@
+{
+  "formatVersion": 1,
+  "operations": [
+    {
+      "description": "File-based audio tool with progress and structured results",
+      "id": "kirito0000001.trim.tool",
+      "inputs": {
+        "request": {
+          "type": "object"
+        }
+      },
+      "outputs": {
+        "report": {
+          "type": "object"
+        }
+      },
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "schemaVersion": 1,
+      "title": "Trim silence"
+    }
+  ],
+  "pluginApiVersion": 2,
+  "pluginId": "kirito0000001.trim",
+  "pluginVersion": "0.1.0",
+  "sourceDigest": "59b62e8e800fd91e3deb9e8dcfcf6065ddc6e9eec1f07798793e0b57c7ea6c14"
+}

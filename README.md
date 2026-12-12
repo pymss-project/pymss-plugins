@@ -58,6 +58,7 @@ pymss 与 pymss Studio 的官方插件源码集合。这里集中维护官方插
 | `inspect` | 音频信息与元数据 |
 | `sdr` | SDR / SI-SDR 分离质量评估 |
 | `slicer` | 静音检测与音频切片 |
+| `trim` | 首尾静音裁剪（只裁首尾，不切中间） |
 | `merge` | 多文件音频合并 |
 | `loudnorm` | 响度测量与匹配 |
 | `asr` | 语音识别与字幕导出 |

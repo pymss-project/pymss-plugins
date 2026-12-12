@@ -801,5 +801,63 @@
       "architectures": [],
       "backends": []
     }
+  },
+  "kirito0000001.trim": {
+    "id": "kirito0000001.trim",
+    "api_version": 2,
+    "url": "https://github.com/pymss-project/pymss-plugins",
+    "subpath": "plugins/trim",
+    "ref": "main",
+    "version": "0.1.0",
+    "requires_pymss": ">=2.2",
+    "operations": [
+      "kirito0000001.trim.tool"
+    ],
+    "description": "Cut the silent head and tail of audio files without splitting the middle.",
+    "tags": [
+      "audio",
+      "trim",
+      "silence"
+    ],
+    "category": "edit",
+    "locales": {
+      "en": {
+        "title": "Trim silence",
+        "description": "Cut the silent head and tail of audio files without splitting the middle.",
+        "operations": {
+          "kirito0000001.trim.tool": "Trim silence"
+        }
+      },
+      "zh-CN": {
+        "title": "首尾静音裁剪",
+        "description": "只裁掉音频开头与结尾的静音，中间停顿原样保留，可批量。",
+        "tags": [
+          "裁剪",
+          "静音",
+          "批量"
+        ],
+        "operations": {
+          "kirito0000001.trim.tool": "首尾静音裁剪"
+        }
+      }
+    },
+    "requirements": {
+      "sdkVersion": 1,
+      "requiredCapabilities": [
+        "app.info",
+        "files.pickAudio",
+        "files.pickDirectory",
+        "files.reveal",
+        "files.scanAudio",
+        "operations.cancel",
+        "operations.start",
+        "settings.read",
+        "settings.write",
+        "ui.overlay"
+      ],
+      "platforms": [],
+      "architectures": [],
+      "backends": []
+    }
   }
 }
