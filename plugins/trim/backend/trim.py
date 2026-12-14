@@ -27,6 +27,7 @@ from pymss.plugins.kit import (
     require_file as _require_file,
     run_ffmpeg as _run_ffmpeg,
     run_process as _run_process,
+    subprocess_detail as _subprocess_detail,
 )
 
 ANALYSIS_RATE = 48000
@@ -65,10 +66,13 @@ def _threshold(payload: dict[str, Any]) -> float:
 # 分析
 # --------------------------------------------------------------------------- #
 def _channel_count(input_path: Path) -> int:
-    completed = _run_process([
-        _ffprobe_path(), "-v", "error", "-select_streams", "a:0",
-        "-show_entries", "stream=channels", "-of", "json", str(input_path),
-    ])
+    try:
+        completed = _run_process([
+            _ffprobe_path(), "-v", "error", "-select_streams", "a:0",
+            "-show_entries", "stream=channels", "-of", "json", str(input_path),
+        ])
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError(f"{input_path.name}: {_subprocess_detail(error)}") from error
     streams = json.loads(completed.stdout).get("streams") or []
     if not streams:
         raise ValueError(f"{input_path.name}: the selected file does not contain an audio stream")

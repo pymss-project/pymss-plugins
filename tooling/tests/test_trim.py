@@ -150,6 +150,12 @@ class TrimToolTests(unittest.TestCase):
         with self.assertRaisesRegex(Exception, "No sustained audio"):
             self.trim(inputs=[str(silent)])
 
+    def test_unreadable_file_reports_its_name_and_the_decoder_error(self):
+        broken = self.root / "broken.mp3"
+        broken.write_bytes(b"not audio" * 500)
+        with self.assertRaisesRegex(RuntimeError, r"^broken\.mp3: (?!Command)"):
+            self.trim(inputs=[str(broken)])
+
     def test_sound_reaching_the_end_is_kept_in_full(self):
         for seconds, hop in ((1.0075, 10), (1.09, 100), (0.05, 100)):
             with self.subTest(seconds=seconds, hop=hop):
