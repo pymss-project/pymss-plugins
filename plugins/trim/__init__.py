@@ -10,4 +10,4 @@ def _trim_tool(request):
 def setup(plugin):
     from pymss.plugins.kit import register_tool
 
-    register_tool(plugin, "kirito0000001.trim.tool", _trim_tool, title="Trim silence", tool="trim")
+    register_tool(plugin, "pymss.trim.tool", _trim_tool, title="Trim silence", tool="trim")

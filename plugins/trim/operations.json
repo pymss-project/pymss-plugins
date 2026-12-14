@@ -3,7 +3,7 @@
   "operations": [
     {
       "description": "File-based audio tool with progress and structured results",
-      "id": "kirito0000001.trim.tool",
+      "id": "pymss.trim.tool",
       "inputs": {
         "request": {
           "type": "object"
@@ -24,7 +24,7 @@
     }
   ],
   "pluginApiVersion": 2,
-  "pluginId": "kirito0000001.trim",
+  "pluginId": "pymss.trim",
   "pluginVersion": "0.1.0",
-  "sourceDigest": "d2dcbccfb62af069f51acdeb9fdb897d3579255d79f5c6cb6742cb4a0d64b1d1"
+  "sourceDigest": "510a3f295e9927ed990cbc48394fbabcbe4aee1c9af5b6050119a2da03af998a"
 }

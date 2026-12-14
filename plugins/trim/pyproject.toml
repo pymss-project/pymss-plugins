@@ -6,12 +6,12 @@ requires-python = ">=3.10"
 dependencies = []
 
 [tool.pymss.plugin]
-id = "kirito0000001.trim"
+id = "pymss.trim"
 api_version = 2
 requires_pymss = ">=2.2"
 
 [[tool.pymss.plugin.operations]]
-id = "kirito0000001.trim.tool"
+id = "pymss.trim.tool"
 title = "Trim silence"
 
 [tool.pymss.studio]
@@ -38,7 +38,7 @@ title = "Trim silence"
 description = "Cut the silent head and tail of audio files without splitting the middle."
 
 [tool.pymss.studio.locales."en".operations]
-"kirito0000001.trim.tool" = "Trim silence"
+"pymss.trim.tool" = "Trim silence"
 
 [tool.pymss.studio.locales."zh-CN"]
 title = "首尾静音裁剪"
@@ -46,7 +46,7 @@ description = "只裁掉音频开头与结尾的静音，中间停顿原样保�
 tags = ["裁剪", "静音", "批量"]
 
 [tool.pymss.studio.locales."zh-CN".operations]
-"kirito0000001.trim.tool" = "首尾静音裁剪"
+"pymss.trim.tool" = "首尾静音裁剪"
 
 [[tool.pymss.studio.views]]
 id = "tool"
@@ -54,6 +54,6 @@ title = "Trim"
 entry = "ui/dist/index.html"
 component = "ui/src/TrimTool.vue"
 placements = ["tool"]
-operation = "kirito0000001.trim.tool"
+operation = "pymss.trim.tool"
 permissions = ["ui.overlay", "files", "settings", "app.info", "clipboard.writeText", "operations"]
 file_tool = "trim"

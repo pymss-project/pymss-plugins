@@ -2,13 +2,13 @@
 
 Cut the silent head and tail of audio files without splitting the middle.
 
-Version: `0.1.0`. Plugin ID: `kirito0000001.trim`.
+Version: `0.1.0`. Plugin ID: `pymss.trim`.
 
 Install this directory through Studio's plugin marketplace, or use `pymss install ./plugins/trim` from a local checkout. The built Studio page is `ui/dist/index.html`; edit its source under `ui/src/`. Python processing lives directly under `backend/`.
 
 Operations:
 
-- `kirito0000001.trim.tool`: Trim silence.
+- `pymss.trim.tool`: Trim silence.
 
 ## 与「音频切片」的区别
 
