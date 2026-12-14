@@ -1,0 +1,59 @@
+[project]
+name = "pymss-plugin-trim"
+version = "0.1.0"
+description = "Studio head/tail silence trimmer"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.pymss.plugin]
+id = "pymss.trim"
+api_version = 2
+requires_pymss = ">=2.2"
+
+[[tool.pymss.plugin.operations]]
+id = "pymss.trim.tool"
+title = "Trim silence"
+
+[tool.pymss.studio]
+
+sdk_version = 1
+required_capabilities = [
+    "app.info",
+    "files.pickAudio",
+    "files.pickDirectory",
+    "files.reveal",
+    "files.scanAudio",
+    "operations.cancel",
+    "operations.start",
+    "settings.read",
+    "settings.write",
+    "ui.overlay",
+]
+tags = ["audio", "trim", "silence"]
+category = "edit"
+icon = "ContractOutline"
+
+[tool.pymss.studio.locales."en"]
+title = "Trim silence"
+description = "Cut the silent head and tail of audio files without splitting the middle."
+
+[tool.pymss.studio.locales."en".operations]
+"pymss.trim.tool" = "Trim silence"
+
+[tool.pymss.studio.locales."zh-CN"]
+title = "首尾静音裁剪"
+description = "只裁掉音频开头与结尾的静音，中间停顿原样保留，可批量。"
+tags = ["裁剪", "静音", "批量"]
+
+[tool.pymss.studio.locales."zh-CN".operations]
+"pymss.trim.tool" = "首尾静音裁剪"
+
+[[tool.pymss.studio.views]]
+id = "tool"
+title = "Trim"
+entry = "ui/dist/index.html"
+component = "ui/src/TrimTool.vue"
+placements = ["tool"]
+operation = "pymss.trim.tool"
+permissions = ["ui.overlay", "files", "settings", "app.info", "clipboard.writeText", "operations"]
+file_tool = "trim"
