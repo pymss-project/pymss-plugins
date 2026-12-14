@@ -116,10 +116,58 @@ class TrimToolTests(unittest.TestCase):
                 "outputFormat": "wav", "keepHead": -1,
             }}, params={})
 
-    def test_auto_threshold_when_threshold_is_null(self):
-        report = self.trim(threshold=None)
-        self.assertEqual(report["succeeded"], 1)
-        self.assertLess(report["trimmed"][0]["duration"], 1.6)
+    def write_samples(self, name, *channels):
+        path = self.root / name
+        samples = np.stack(channels, axis=1)
+        with wave.open(str(path), "wb") as stream:
+            stream.setnchannels(samples.shape[1])
+            stream.setsampwidth(2)
+            stream.setframerate(SAMPLE_RATE)
+            stream.writeframes((samples * 32767).astype("<i2").tobytes())
+        return path
+
+    @staticmethod
+    def tone(seconds, frequency=440):
+        return 0.2 * np.sin(2 * np.pi * frequency * np.arange(round(seconds * SAMPLE_RATE)) / SAMPLE_RATE)
+
+    @staticmethod
+    def silence(seconds):
+        return np.zeros(round(seconds * SAMPLE_RATE))
+
+    def test_missing_threshold_uses_the_documented_default(self):
+        self.assertEqual(self.trim(threshold=None)["trimmed"][0]["threshold"], -45)
+
+    def test_silent_file_is_skipped_without_failing_the_batch(self):
+        silent = self.write_samples("silent.wav", self.silence(1))
+        sound = self.write_samples("sound.wav", np.concatenate([self.silence(1), self.tone(1)]))
+        report = self.trim(inputs=[str(silent), str(sound)])
+        self.assertEqual(report["processedInputs"], [str(sound)])
+        self.assertEqual([item["path"] for item in report["skipped"]], [str(silent)])
+        self.assertEqual(len(report["outputPaths"]), 1)
+
+    def test_all_silent_files_raise_an_error(self):
+        silent = self.write_samples("silent.wav", self.silence(1))
+        with self.assertRaisesRegex(Exception, "No sustained audio"):
+            self.trim(inputs=[str(silent)])
+
+    def test_sound_reaching_the_end_is_kept_in_full(self):
+        for seconds, hop in ((1.0075, 10), (1.09, 100), (0.05, 100)):
+            with self.subTest(seconds=seconds, hop=hop):
+                source = self.write_samples("full.wav", self.tone(seconds))
+                item = self.trim(inputs=[str(source)], hopSize=hop)["trimmed"][0]
+                self.assertEqual(item["start"], 0)
+                self.assertAlmostEqual(item["end"], seconds, delta=0.0005)
+
+    def test_opposite_phase_channels_are_not_treated_as_silence(self):
+        left = np.concatenate([self.silence(1), self.tone(1), self.silence(1)])
+        source = self.write_samples("phase.wav", left, -left)
+        item = self.trim(inputs=[str(source)])["trimmed"][0]
+        self.assertAlmostEqual(item["start"], 1, delta=0.02)
+        self.assertAlmostEqual(item["end"], 2, delta=0.02)
+
+    def test_high_frequency_tail_is_kept(self):
+        source = self.write_samples("tail.wav", np.concatenate([self.tone(1), self.tone(1, 10000), self.silence(1)]))
+        self.assertAlmostEqual(self.trim(inputs=[str(source)])["trimmed"][0]["end"], 2, delta=0.02)
 
 
 if __name__ == "__main__":

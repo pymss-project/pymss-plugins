@@ -4,12 +4,13 @@
 都在控制切点；本工具只看首尾两端，把开头、结尾的静音削掉，中间停顿一律保留。
 
 处理流程：
-    ffmpeg 解码 → 16 kHz 单声道 → 每 ``hopSize`` 毫秒一帧 RMS → 与阈值比较 →
+    ffmpeg 解码 → 48 kHz、保留声道 → 每 ``hopSize`` 毫秒取最响声道的 RMS → 与阈值比较 →
     找首个/末个持续超过 ``minRun`` 的区间 → 按采样点截取 → ffmpeg 重新编码。
 """
 
 from __future__ import annotations
 
+import json
 import math
 import subprocess
 import tempfile
@@ -20,13 +21,18 @@ from pymss.plugins.kit import (
     available_path as _available_path,
     emit,
     ffmpeg_path as _ffmpeg_path,
+    ffprobe_path as _ffprobe_path,
     render_output as _render_output,
     require_directory as _require_directory,
     require_file as _require_file,
     run_ffmpeg as _run_ffmpeg,
+    run_process as _run_process,
 )
 
-ANALYSIS_RATE = 16000
+ANALYSIS_RATE = 48000
+ANALYSIS_CHUNK_FRAMES = 1000
+MIN_OUTPUT_SECONDS = 0.02
+DEFAULT_THRESHOLD = -45.0
 OUTPUT_FORMATS = {"wav", "flac", "mp3"}
 MAX_FILES = 200
 
@@ -48,17 +54,8 @@ def _number(value: Any, default: float, *, integer: bool = False, label: str = "
     return float(value)
 
 
-def _threshold(payload: dict[str, Any]) -> float | None:
-    """``None`` / 缺省 / 字面 "auto" 都表示按底噪自适应。"""
-    value = payload.get("threshold")
-    if value is None:
-        return None
-    if isinstance(value, str):
-        text = value.strip().lower()
-        if text in {"", "auto", "自动"}:
-            return None
-        value = float(text)
-    number = float(_number(value, -45.0, label="threshold"))
+def _threshold(payload: dict[str, Any]) -> float:
+    number = _number(payload.get("threshold"), DEFAULT_THRESHOLD, label="threshold")
     if not -100.0 <= number <= 0.0:
         raise ValueError("threshold must be between -100 and 0 dB")
     return number
@@ -67,11 +64,22 @@ def _threshold(payload: dict[str, Any]) -> float | None:
 # --------------------------------------------------------------------------- #
 # 分析
 # --------------------------------------------------------------------------- #
-def _decode_analysis_audio(input_path: Path, raw_path: Path) -> None:
+def _channel_count(input_path: Path) -> int:
+    completed = _run_process([
+        _ffprobe_path(), "-v", "error", "-select_streams", "a:0",
+        "-show_entries", "stream=channels", "-of", "json", str(input_path),
+    ])
+    streams = json.loads(completed.stdout).get("streams") or []
+    if not streams:
+        raise ValueError(f"{input_path.name}: the selected file does not contain an audio stream")
+    return int(streams[0]["channels"])
+
+
+def _decode_analysis_audio(input_path: Path, raw_path: Path, channels: int) -> None:
     with raw_path.open("wb") as output:
         completed = subprocess.run(
             [_ffmpeg_path(), "-nostdin", "-hide_banner", "-loglevel", "error",
-             "-i", str(input_path), "-vn", "-ac", "1", "-ar", str(ANALYSIS_RATE),
+             "-i", str(input_path), "-map", "0:a:0", "-ac", str(channels), "-ar", str(ANALYSIS_RATE),
              "-f", "f32le", "-acodec", "pcm_f32le", "-"],
             stdout=output, stderr=subprocess.PIPE,
         )
@@ -80,41 +88,31 @@ def _decode_analysis_audio(input_path: Path, raw_path: Path) -> None:
         raise RuntimeError(detail[-2000:] or f"FFmpeg exited with status {completed.returncode}")
 
 
-def _frame_db(raw_path: Path, hop_ms: int):
-    """返回 (每 hop 一帧的 RMS dBFS, 时长秒)。"""
+def _frame_db(raw_path: Path, hop_ms: int, channels: int):
+    """返回 (每 hop 一帧、取最响声道的 RMS dBFS, 时长秒)；末尾不足一个 hop 的部分单独成帧。"""
     import numpy as np
 
-    sample_count = raw_path.stat().st_size // 4
+    sample_count = raw_path.stat().st_size // (4 * channels)
     if sample_count <= 0:
         raise ValueError("The selected file does not contain decodable audio samples")
-    hop = max(1, int(ANALYSIS_RATE * hop_ms / 1000))
-    frames = sample_count // hop
-    if frames == 0:
-        raise ValueError("The selected file is too short to analyse")
-    waveform = np.memmap(raw_path, dtype="<f4", mode="r", shape=(sample_count,))
-    try:
-        blocks = np.asarray(waveform[: frames * hop]).reshape(frames, hop).astype(np.float64)
-        rms = np.sqrt(np.mean(blocks ** 2, axis=1))
-        db = 20.0 * np.log10(np.maximum(rms, 1e-10))
-    finally:
-        waveform._mmap.close()
+    hop = ANALYSIS_RATE * hop_ms // 1000
+    chunk = hop * ANALYSIS_CHUNK_FRAMES
+    levels = []
+    with raw_path.open("rb") as stream:
+        while True:
+            samples = np.fromfile(stream, dtype="<f4", count=chunk * channels).reshape(-1, channels)
+            if not len(samples):
+                break
+            starts = np.arange(0, len(samples), hop)
+            power = np.add.reduceat(samples.astype(np.float64) ** 2, starts, axis=0)
+            lengths = np.diff(np.append(starts, len(samples)))
+            levels.append((power / lengths[:, None]).max(axis=1))
+    db = 10.0 * np.log10(np.maximum(np.concatenate(levels), 1e-20))
     return db, sample_count / ANALYSIS_RATE
 
 
-def _resolve_threshold(db, requested: float | None) -> float:
-    """auto = max(底噪 + 12 dB, -60 dB)，并保证比峰值低 12 dB。"""
-    import numpy as np
-
-    if requested is not None:
-        return requested
-    noise = float(np.percentile(db, 10))
-    peak = float(np.percentile(db, 99.5))
-    value = min(noise + 12.0, peak - 12.0)
-    return round(min(max(value, -60.0), -20.0), 1)
-
-
-def _bounds(db, threshold: float, min_run_ms: int, hop_ms: int) -> tuple[float, float]:
-    """首个/末个「持续至少 min_run_ms」的声音区间，返回秒。"""
+def _bounds(db, threshold: float, min_run_ms: int, hop_ms: int) -> tuple[float, float] | None:
+    """首个/末个「持续至少 min_run_ms」的声音区间，返回秒；没有声音时返回 ``None``。"""
     import numpy as np
 
     loud = db >= threshold
@@ -122,7 +120,7 @@ def _bounds(db, threshold: float, min_run_ms: int, hop_ms: int) -> tuple[float, 
     diff = np.diff(padded.astype(np.int8))
     runs = list(zip(np.flatnonzero(diff == 1).tolist(), np.flatnonzero(diff == -1).tolist()))
     if not runs:
-        raise ValueError(f"The whole file stays below {threshold:g} dB; nothing to keep")
+        return None
     need = max(1, min_run_ms // hop_ms)
     solid = [item for item in runs if item[1] - item[0] >= need] or runs
     step = hop_ms / 1000.0
@@ -146,7 +144,7 @@ def _render_segment(input_path: Path, output_path: Path, start: float, end: floa
         begin = max(0.0, (end - start) - fade_out_ms / 1000.0)
         filters.append(f"afade=t=out:st={begin:.4f}:d={fade_out_ms / 1000.0:.4f}")
     arguments = ["-ss", f"{start:.6f}", "-i", str(input_path),
-                 "-t", f"{max(0.0, end - start):.6f}", "-vn"]
+                 "-t", f"{max(0.0, end - start):.6f}", "-map", "0:a:0"]
     if filters:
         arguments += ["-af", ",".join(filters)]
     arguments += [*codec, "-y", str(output_path)]
@@ -185,33 +183,39 @@ def trim_audio(payload: dict[str, Any]) -> dict[str, Any]:
     output_dir = _require_directory(payload.get("outputDir"), "Output directory", create=True)
 
     plans: list[dict[str, Any]] = []
+    skipped: list[dict[str, str]] = []
     with tempfile.TemporaryDirectory(prefix="pymss-trim-") as temp_value:
         temp_dir = Path(temp_value)
         for index, input_path in enumerate(inputs, start=1):
             emit("audio_tool_progress", {
-                "operation": "trim", "phase": "analysing", "completed": index - 1,
+                "operation": "trim", "phase": "analyzing_silence", "completed": index - 1,
                 "total": len(inputs), "current": input_path.name,
             })
             analysis_path = temp_dir / f"analysis-{index}.f32"
             try:
-                _decode_analysis_audio(input_path, analysis_path)
-                db, duration = _frame_db(analysis_path, hop_size)
+                channels = _channel_count(input_path)
+                _decode_analysis_audio(input_path, analysis_path, channels)
+                db, duration = _frame_db(analysis_path, hop_size, channels)
             finally:
                 # 只要区间，分批处理时不必把整批 PCM 留在磁盘上。
                 analysis_path.unlink(missing_ok=True)
-            used = _resolve_threshold(db, threshold)
-            content_start, content_end = _bounds(db, used, min_run, hop_size)
+            bounds = _bounds(db, threshold, min_run, hop_size)
+            content_start, content_end = bounds or (0.0, 0.0)
             start = max(0.0, content_start - keep_head / 1000.0)
             end = min(duration, content_end + keep_tail / 1000.0)
-            if end - start < 0.02:
-                raise ValueError(f"{input_path.name}: the trimmed result would be shorter than 20 ms")
+            if bounds is None or end - start < MIN_OUTPUT_SECONDS:
+                skipped.append({
+                    "path": str(raw_inputs[index - 1]),
+                    "message": f"No sustained audio was detected above {threshold:g} dB",
+                })
+                continue
             plans.append({
                 "source": input_path, "submitted": str(raw_inputs[index - 1]),
                 "duration": duration, "start": start, "end": end,
-                "contentStart": content_start, "contentEnd": content_end,
-                "threshold": used,
             })
 
+    if not plans:
+        raise ValueError(f"No sustained audio was detected above {threshold:g} dB in the selected files")
     total = len(plans)
     output_paths: list[str] = []
     trimmed: list[dict[str, Any]] = []
@@ -219,7 +223,7 @@ def trim_audio(payload: dict[str, Any]) -> dict[str, Any]:
     for written, plan in enumerate(plans):
         input_path: Path = plan["source"]
         emit("audio_tool_progress", {
-            "operation": "trim", "phase": "writing", "completed": written,
+            "operation": "trim", "phase": "writing_segments", "completed": written,
             "total": total, "current": input_path.name,
         })
         start, end = plan["start"], plan["end"]
@@ -241,12 +245,12 @@ def trim_audio(payload: dict[str, Any]) -> dict[str, Any]:
             "sourceDuration": plan["duration"],
             "headTrimmed": start,
             "tailTrimmed": max(0.0, plan["duration"] - end),
-            "threshold": plan["threshold"],
+            "threshold": threshold,
         })
         processed.append(plan["submitted"])
 
     emit("audio_tool_progress", {
-        "operation": "trim", "phase": "writing", "completed": total,
+        "operation": "trim", "phase": "writing_segments", "completed": total,
         "total": total, "current": "",
     })
     return {
@@ -256,6 +260,7 @@ def trim_audio(payload: dict[str, Any]) -> dict[str, Any]:
         "succeeded": len(output_paths),
         "sourceCount": len(inputs),
         "processedInputs": processed,
+        "skipped": skipped,
         "trimmed": trimmed,
         "keptDuration": sum(item["duration"] for item in trimmed),
     }
