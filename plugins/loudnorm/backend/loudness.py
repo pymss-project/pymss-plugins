@@ -51,13 +51,14 @@ LIMITER_OVERSAMPLING = 4
 LIMITER_SAFETY_DB = 0.2
 PARTIAL_PREFIX = ".pymss-loudness-"
 MAX_FALLBACK_BIT_RATE = 320000
+MAX_FILES = 4096
 
 
 def _audio_files(values: Any) -> list[Path]:
     if not isinstance(values, list) or not values:
         raise ValueError("At least one input audio file is required")
-    if len(values) > 200:
-        raise ValueError("A maximum of 200 files can be normalized at once")
+    if len(values) > MAX_FILES:
+        raise ValueError(f"A maximum of {MAX_FILES} files can be normalized at once")
     return [_require_file(value, "Input audio") for value in values]
 
 

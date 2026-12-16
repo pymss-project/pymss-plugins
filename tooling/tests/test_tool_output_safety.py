@@ -157,14 +157,17 @@ print(json.dumps({'partial': observed[0], 'result': str(result)}))
         self.assertEqual(list(self.output.iterdir()), [])
 
     def test_slicer_failure_does_not_publish_a_partial_segment(self):
+        error = subprocess.CalledProcessError(143, 'ffmpeg')
+
         def interrupted(source, target, *args):
             target.write_bytes(b'half')
-            raise subprocess.CalledProcessError(143, 'ffmpeg')
+            raise error
 
         with mock.patch.object(slicer, '_slice_intervals', return_value=[(0, 1)]), \
              mock.patch.object(slicer, '_render_segment', side_effect=interrupted), mock.patch.object(slicer, 'emit'):
-            with self.assertRaises(subprocess.CalledProcessError):
+            with self.assertRaises(RuntimeError) as caught:
                 slicer._slice_audio({'inputs': [str(self.source)], 'outputDir': str(self.output)})
+        self.assertEqual(str(caught.exception), f"{self.source.name}: {error}")
         self.assertEqual(list(self.output.iterdir()), [])
 
     def test_merge_failure_does_not_publish_partial_concatenation(self):

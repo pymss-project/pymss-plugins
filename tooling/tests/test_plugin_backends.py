@@ -55,6 +55,10 @@ class AudioToolModuleTests(unittest.TestCase):
         "size=N/A time=00:00:00.20 bitrate=N/A speed=24.9x\n"
     )
 
+    def test_loudness_rejects_more_than_4096_inputs(self) -> None:
+        with self.assertRaisesRegex(ValueError, "A maximum of 4096 files can be normalized at once"):
+            loudness._audio_files(["input.wav"] * 4097)
+
     def test_loudness_parses_real_volumedetect_output(self) -> None:
         with mock.patch.object(loudness, "_run_measurement", return_value=self.VOLUMEDETECT_STDERR):
             self.assertEqual(loudness._volume_stats(Path("in.wav")), (-21.1, -18.1))

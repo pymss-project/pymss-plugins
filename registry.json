@@ -387,7 +387,7 @@
     "url": "https://github.com/pymss-project/pymss-plugins",
     "subpath": "plugins/loudnorm",
     "ref": "main",
-    "version": "0.4.2",
+    "version": "0.4.3",
     "requires_pymss": ">=2.2",
     "operations": [
       "pymss.loudnorm.normalize",
@@ -557,7 +557,7 @@
     "url": "https://github.com/pymss-project/pymss-plugins",
     "subpath": "plugins/slicer",
     "ref": "main",
-    "version": "0.2.2",
+    "version": "0.2.3",
     "requires_pymss": ">=2.2",
     "operations": [
       "pymss.slicer.tool"
