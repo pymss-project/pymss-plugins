@@ -35,7 +35,8 @@ ANALYSIS_CHUNK_FRAMES = 1000
 MIN_OUTPUT_SECONDS = 0.02
 DEFAULT_THRESHOLD = -45.0
 OUTPUT_FORMATS = {"wav", "flac", "mp3"}
-MAX_FILES = 200
+MAX_FILES = 4096
+FILE_ERRORS = (subprocess.CalledProcessError, RuntimeError, ValueError, OSError)
 
 
 # --------------------------------------------------------------------------- #
@@ -66,51 +67,58 @@ def _threshold(payload: dict[str, Any]) -> float:
 # 分析
 # --------------------------------------------------------------------------- #
 def _channel_count(input_path: Path) -> int:
-    try:
-        completed = _run_process([
-            _ffprobe_path(), "-v", "error", "-select_streams", "a:0",
-            "-show_entries", "stream=channels", "-of", "json", str(input_path),
-        ])
-    except subprocess.CalledProcessError as error:
-        raise RuntimeError(f"{input_path.name}: {_subprocess_detail(error)}") from error
+    completed = _run_process([
+        _ffprobe_path(), "-v", "error", "-select_streams", "a:0",
+        "-show_entries", "stream=channels", "-of", "json", str(input_path),
+    ])
     streams = json.loads(completed.stdout).get("streams") or []
     if not streams:
-        raise ValueError(f"{input_path.name}: the selected file does not contain an audio stream")
+        raise ValueError("the selected file does not contain an audio stream")
     return int(streams[0]["channels"])
 
 
-def _decode_analysis_audio(input_path: Path, raw_path: Path, channels: int) -> None:
-    with raw_path.open("wb") as output:
-        completed = subprocess.run(
-            [_ffmpeg_path(), "-nostdin", "-hide_banner", "-loglevel", "error",
-             "-i", str(input_path), "-map", "0:a:0", "-ac", str(channels), "-ar", str(ANALYSIS_RATE),
-             "-f", "f32le", "-acodec", "pcm_f32le", "-"],
-            stdout=output, stderr=subprocess.PIPE,
-        )
-    if completed.returncode:
-        detail = completed.stderr.decode("utf-8", errors="replace").strip()
-        raise RuntimeError(detail[-2000:] or f"FFmpeg exited with status {completed.returncode}")
-
-
-def _frame_db(raw_path: Path, hop_ms: int, channels: int):
+def _frame_db(input_path: Path, hop_ms: int, channels: int):
     """返回 (每 hop 一帧、取最响声道的 RMS dBFS, 时长秒)；末尾不足一个 hop 的部分单独成帧。"""
     import numpy as np
 
-    sample_count = raw_path.stat().st_size // (4 * channels)
-    if sample_count <= 0:
-        raise ValueError("The selected file does not contain decodable audio samples")
     hop = ANALYSIS_RATE * hop_ms // 1000
-    chunk = hop * ANALYSIS_CHUNK_FRAMES
+    chunk_bytes = hop * ANALYSIS_CHUNK_FRAMES * channels * 4
+    sample_count = 0
     levels = []
-    with raw_path.open("rb") as stream:
-        while True:
-            samples = np.fromfile(stream, dtype="<f4", count=chunk * channels).reshape(-1, channels)
-            if not len(samples):
-                break
-            starts = np.arange(0, len(samples), hop)
-            power = np.add.reduceat(samples.astype(np.float64) ** 2, starts, axis=0)
-            lengths = np.diff(np.append(starts, len(samples)))
-            levels.append((power / lengths[:, None]).max(axis=1))
+    command = [
+        _ffmpeg_path(), "-nostdin", "-hide_banner", "-loglevel", "error",
+        "-i", str(input_path), "-map", "0:a:0", "-ac", str(channels), "-ar", str(ANALYSIS_RATE),
+        "-f", "f32le", "-acodec", "pcm_f32le", "-",
+    ]
+    # 单独接收诊断信息，避免 stderr 写满后阻塞 stdout。
+    with tempfile.TemporaryFile() as errors, subprocess.Popen(
+        command, stdout=subprocess.PIPE, stderr=errors,
+    ) as process:
+        try:
+            while True:
+                block = bytearray()
+                while len(block) < chunk_bytes:
+                    data = process.stdout.read(chunk_bytes - len(block))
+                    if not data:
+                        break
+                    block.extend(data)
+                if not block:
+                    break
+                samples = np.frombuffer(block, dtype="<f4").reshape(-1, channels)
+                sample_count += len(samples)
+                starts = np.arange(0, len(samples), hop)
+                power = np.add.reduceat(samples.astype(np.float64) ** 2, starts, axis=0)
+                lengths = np.diff(np.append(starts, len(samples)))
+                levels.append((power / lengths[:, None]).max(axis=1))
+            if process.wait():
+                errors.seek(max(0, errors.tell() - 8192))
+                detail = errors.read().decode("utf-8", errors="replace").strip()
+                raise RuntimeError(detail[-2000:] or f"FFmpeg exited with status {process.returncode}")
+        finally:
+            if process.poll() is None:
+                process.kill()
+    if not sample_count:
+        raise ValueError("The selected file does not contain decodable audio samples")
     db = 10.0 * np.log10(np.maximum(np.concatenate(levels), 1e-20))
     return db, sample_count / ANALYSIS_RATE
 
@@ -188,38 +196,42 @@ def trim_audio(payload: dict[str, Any]) -> dict[str, Any]:
 
     plans: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
-    with tempfile.TemporaryDirectory(prefix="pymss-trim-") as temp_value:
-        temp_dir = Path(temp_value)
-        for index, input_path in enumerate(inputs, start=1):
-            emit("audio_tool_progress", {
-                "operation": "trim", "phase": "analyzing_silence", "completed": index - 1,
-                "total": len(inputs), "current": input_path.name,
-            })
-            analysis_path = temp_dir / f"analysis-{index}.f32"
-            try:
-                channels = _channel_count(input_path)
-                _decode_analysis_audio(input_path, analysis_path, channels)
-                db, duration = _frame_db(analysis_path, hop_size, channels)
-            finally:
-                # 只要区间，分批处理时不必把整批 PCM 留在磁盘上。
-                analysis_path.unlink(missing_ok=True)
-            bounds = _bounds(db, threshold, min_run, hop_size)
-            content_start, content_end = bounds or (0.0, 0.0)
-            start = max(0.0, content_start - keep_head / 1000.0)
-            end = min(duration, content_end + keep_tail / 1000.0)
-            if bounds is None or end - start < MIN_OUTPUT_SECONDS:
-                skipped.append({
-                    "path": str(raw_inputs[index - 1]),
-                    "message": f"No sustained audio was detected above {threshold:g} dB",
-                })
-                continue
-            plans.append({
-                "source": input_path, "submitted": str(raw_inputs[index - 1]),
-                "duration": duration, "start": start, "end": end,
-            })
+    first_error = None
 
-    if not plans:
-        raise ValueError(f"No sustained audio was detected above {threshold:g} dB in the selected files")
+    def record_error(submitted: str, source: Path, error: Exception) -> None:
+        nonlocal first_error
+        detail = _subprocess_detail(error) if isinstance(error, subprocess.CalledProcessError) else str(error)
+        message = f"{source.name}: {detail}"
+        skipped.append({"path": submitted, "message": message})
+        first_error = first_error or message
+
+    for index, input_path in enumerate(inputs, start=1):
+        emit("audio_tool_progress", {
+            "operation": "trim", "phase": "analyzing_silence", "completed": index - 1,
+            "total": len(inputs), "current": input_path.name,
+        })
+        submitted = str(raw_inputs[index - 1])
+        try:
+            channels = _channel_count(input_path)
+            db, duration = _frame_db(input_path, hop_size, channels)
+        except FILE_ERRORS as error:
+            record_error(submitted, input_path, error)
+            continue
+        bounds = _bounds(db, threshold, min_run, hop_size)
+        content_start, content_end = bounds or (0.0, 0.0)
+        start = max(0.0, content_start - keep_head / 1000.0)
+        end = min(duration, content_end + keep_tail / 1000.0)
+        if bounds is None or end - start < MIN_OUTPUT_SECONDS:
+            skipped.append({
+                "path": submitted,
+                "message": f"No sustained audio was detected above {threshold:g} dB",
+            })
+            continue
+        plans.append({
+            "source": input_path, "submitted": submitted,
+            "duration": duration, "start": start, "end": end,
+        })
+
     total = len(plans)
     output_paths: list[str] = []
     trimmed: list[dict[str, Any]] = []
@@ -233,12 +245,16 @@ def trim_audio(payload: dict[str, Any]) -> dict[str, Any]:
         start, end = plan["start"], plan["end"]
         name = (f"{input_path.stem}_trimmed_{round(start * 1000):08d}-"
                 f"{round(end * 1000):08d}.{output_format}")
-        output_path = _available_path(output_dir / name)
-        output_path = _render_output(
-            output_path,
-            lambda temporary, src=input_path, s=start, e=end: _render_segment(
-                src, temporary, s, e, output_format, fade_in, fade_out),
-        )
+        try:
+            output_path = _available_path(output_dir / name)
+            output_path = _render_output(
+                output_path,
+                lambda temporary, src=input_path, s=start, e=end: _render_segment(
+                    src, temporary, s, e, output_format, fade_in, fade_out),
+            )
+        except FILE_ERRORS as error:
+            record_error(plan["submitted"], input_path, error)
+            continue
         output_paths.append(str(output_path))
         trimmed.append({
             "sourcePath": str(input_path),
@@ -252,6 +268,11 @@ def trim_audio(payload: dict[str, Any]) -> dict[str, Any]:
             "threshold": threshold,
         })
         processed.append(plan["submitted"])
+
+    if not output_paths:
+        if first_error:
+            raise RuntimeError(first_error)
+        raise ValueError(f"No sustained audio was detected above {threshold:g} dB in the selected files")
 
     emit("audio_tool_progress", {
         "operation": "trim", "phase": "writing_segments", "completed": total,

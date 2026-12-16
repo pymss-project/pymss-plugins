@@ -808,7 +808,7 @@
     "url": "https://github.com/pymss-project/pymss-plugins",
     "subpath": "plugins/trim",
     "ref": "main",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "requires_pymss": ">=2.2",
     "operations": [
       "pymss.trim.tool"

@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import subprocess
 import tempfile
 import tomllib
 import unittest
 import wave
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
-from pymss.operations import create_runtime
+from pymss.operations import OperationContext, create_runtime
+from pymss.plugins.kit import ffmpeg_path, operation_context
+
+from plugins.trim.backend import trim
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -155,6 +160,65 @@ class TrimToolTests(unittest.TestCase):
         broken.write_bytes(b"not audio" * 500)
         with self.assertRaisesRegex(RuntimeError, r"^broken\.mp3: (?!Command)"):
             self.trim(inputs=[str(broken)])
+
+    def test_unreadable_file_does_not_prevent_trimming_the_next_file(self):
+        broken = self.root / "broken.mp3"
+        broken.write_bytes(b"not audio" * 500)
+        sound = self.write_samples("sound.wav", np.concatenate([self.silence(0.2), self.tone(0.1)]))
+        report = self.trim(inputs=[str(broken), str(sound)])
+        self.assertEqual(report["processedInputs"], [str(sound)])
+        self.assertEqual([item["path"] for item in report["skipped"]], [str(broken)])
+        self.assertTrue(report["skipped"][0]["message"].startswith("broken.mp3: "))
+        self.assertAlmostEqual(report["trimmed"][0]["headTrimmed"], 0.2, delta=0.02)
+        self.assertTrue(Path(report["outputPaths"][0]).is_file())
+
+    def test_failed_render_is_excluded_from_successful_results(self):
+        first = self.write_samples("first.wav", self.tone(0.1))
+        second = self.write_samples("second.wav", self.tone(0.1))
+        request = {"inputs": [str(first), str(second)], "outputDir": str(self.root / "out")}
+        self.enterContext(operation_context(OperationContext()))
+        render = trim._render_output
+
+        def fail_first(path, write):
+            if path.name.startswith("first_"):
+                raise subprocess.CalledProcessError(1, "ffmpeg", stderr="encoding failed")
+            return render(path, write)
+
+        with patch.object(trim, "_render_output", fail_first):
+            report = trim.trim_audio(request)
+        self.assertEqual(report["skipped"], [{"path": str(first), "message": "first.wav: encoding failed"}])
+        self.assertEqual(report["processedInputs"], [str(second)])
+        self.assertEqual([item["sourcePath"] for item in report["trimmed"]], [str(second)])
+        self.assertEqual(report["outputPaths"], [report["trimmed"][0]["outputPath"]])
+        with patch.object(trim, "_render_output", side_effect=OSError("write failed")):
+            with self.assertRaisesRegex(RuntimeError, r"^first\.wav: write failed$"):
+                trim.trim_audio(request)
+
+    def test_file_limit_precedes_path_validation(self):
+        missing = str(self.root / "missing.wav")
+        with self.assertRaisesRegex(ValueError, "4096"):
+            trim.trim_audio({"inputs": [missing] * 4097})
+        for count in (201, 4096):
+            with self.subTest(count=count), self.assertRaisesRegex(ValueError, "Input audio"):
+                trim.trim_audio({"inputs": [missing] * count})
+
+    def test_streamed_levels_match_full_decode_across_chunks_and_partial_hop(self):
+        source = self.write_samples("stereo.wav", self.tone(2.0135), self.tone(2.0135, 733))
+        raw = subprocess.check_output([
+            ffmpeg_path(), "-nostdin", "-loglevel", "error", "-i", str(source),
+            "-map", "0:a:0", "-ac", "2", "-ar", str(trim.ANALYSIS_RATE), "-f", "f32le", "-",
+        ])
+        samples = np.frombuffer(raw, dtype="<f4").reshape(-1, 2)
+        hop = trim.ANALYSIS_RATE // 1000
+        starts = np.arange(0, len(samples), hop)
+        self.assertGreater(len(starts), 2 * trim.ANALYSIS_CHUNK_FRAMES)
+        self.assertNotEqual(len(samples) % hop, 0)
+        power = np.add.reduceat(samples.astype(np.float64) ** 2, starts, axis=0)
+        lengths = np.diff(np.append(starts, len(samples)))
+        expected = 10.0 * np.log10(np.maximum((power / lengths[:, None]).max(axis=1), 1e-20))
+        actual, duration = trim._frame_db(source, 1, 2)
+        np.testing.assert_array_equal(actual.view(np.uint64), expected.view(np.uint64))
+        self.assertEqual(duration, len(samples) / trim.ANALYSIS_RATE)
 
     def test_sound_reaching_the_end_is_kept_in_full(self):
         for seconds, hop in ((1.0075, 10), (1.09, 100), (0.05, 100)):

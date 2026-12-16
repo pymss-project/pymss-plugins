@@ -25,6 +25,6 @@
   ],
   "pluginApiVersion": 2,
   "pluginId": "pymss.trim",
-  "pluginVersion": "0.1.0",
-  "sourceDigest": "d339bb958a06450ae6d4257cf33c78fc94799e8728a09465a4b3d70b5f823801"
+  "pluginVersion": "0.1.1",
+  "sourceDigest": "16170f8bb9446f06ae45b269a3dd4641733f9a01c327a4b333492c2713aaa7ab"
 }
