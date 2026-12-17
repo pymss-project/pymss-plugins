@@ -26,7 +26,6 @@ export function useAudioInputDrop(options: {
     if (event.type !== 'drop') { dragging.value = true; return }
     const paths = [...new Set(event.paths || [])]
     if (!paths.length) return
-    if (paths.length > 4096) { message.warning(t('tools.dropLimit', { count: 4096 })); return }
     if (options.mode === 'directory' && paths.length !== 1) { message.warning(t('tools.dropFolder')); return }
     scanning.value = true
     try {

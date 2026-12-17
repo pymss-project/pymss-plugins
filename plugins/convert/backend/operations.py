@@ -10,8 +10,8 @@ def convert_batch(ctx, inputs, params):
 
     files = inputs.get("files")
     paths = files.get("paths") if isinstance(files, dict) else None
-    if not isinstance(paths, list) or not 1 <= len(paths) <= 4096:
-        raise ValueError("Select between 1 and 4096 input audio files")
+    if not isinstance(paths, list) or not paths:
+        raise ValueError("At least one input audio file is required")
     if not all(isinstance(path, str) and path.strip() for path in paths):
         raise ValueError("Input audio paths must be non-empty strings")
     sources = list(dict.fromkeys(str(Path(path).expanduser()) for path in paths))

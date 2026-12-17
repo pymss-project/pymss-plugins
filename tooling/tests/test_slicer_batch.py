@@ -30,14 +30,15 @@ class SlicerBatchTests(unittest.TestCase):
     def slice(self, *inputs):
         return slicer._slice_audio({"inputs": list(inputs), "outputDir": str(self.root / "out")})
 
-    def test_batch_size(self):
-        source = self.source("input.wav")
-        with self.assertRaisesRegex(ValueError, "A maximum of 4096 files can be sliced at once"):
-            self.slice(*([source] * 4097))
-        with patch.object(slicer, "_slice_intervals", return_value=[]) as analyze:
+    def test_large_batch_analyzes_every_input(self):
+        inputs = [f"{index}.wav" for index in range(4097)]
+        with (
+            patch.object(slicer, "_require_file", side_effect=lambda value, label: Path(value)),
+            patch.object(slicer, "_slice_intervals", return_value=[]) as analyze,
+        ):
             with self.assertRaisesRegex(ValueError, "No non-silent audio segments were detected"):
-                self.slice(*([source] * 201))
-            self.assertEqual(analyze.call_count, 201)
+                self.slice(*inputs)
+            self.assertEqual(analyze.call_count, len(inputs))
 
     def test_bad_and_silent_inputs_are_skipped_without_losing_submitted_paths(self):
         bad = self.source("bad.wav")

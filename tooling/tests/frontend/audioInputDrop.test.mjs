@@ -107,10 +107,17 @@ test('busy or disposed inputs ignore drops and late scans, without leaking liste
   assert.equal(h.accepted.length, 0); assert.equal(h.removed(), true)
 })
 
-test('failed and oversized scans leave inputs unchanged and report a useful message', async () => {
+test('failed scans leave inputs unchanged and report a useful message', async () => {
   const failed = host({ scan: async () => { throw new Error('Read failed') } })
   await failed.send({ type: 'drop', paths: ['a.wav'] }); assert.deepEqual(failed.errors, ['Read failed'])
   assert.equal(failed.accepted.length, 0); assert.equal(failed.result.scanning.value, false)
-  const large = host(); await large.send({ type: 'drop', paths: Array.from({ length: 4097 }, (_, i) => `${i}.wav`) })
-  assert.equal(large.warnings[0], 'tools.dropLimit'); assert.equal(large.calls.length, 0)
+})
+
+test('large drops deliver all paths across scan batches', async () => {
+  const h = host()
+  const paths = Array.from({ length: 4097 }, (_, i) => `${i}.wav`)
+  await h.send({ type: 'drop', paths })
+  assert.equal(h.calls.length, 17)
+  assert.deepEqual(h.accepted, [{ files: paths, paths }])
+  assert.deepEqual(h.warnings, [])
 })

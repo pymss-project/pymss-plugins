@@ -19,6 +19,7 @@ const message = useMessage()
 const runtime = useAudioToolRuntime()
 const state = runtime.stateFor('tempo_key')
 const inputs = toolRef<string[]>('inputs', [])
+const inputScanning = ref(false)
 
 function fileName(path: string) { return path.split(/[\\/]/).filter(Boolean).pop() || path }
 function addInputs(paths: string[]) {
@@ -29,13 +30,18 @@ async function pickFiles() { addInputs(await invoke<string[]>('pick_audio_files'
 async function pickFolder() {
   const folder = await invoke<string | null>('pick_input_folder')
   if (!folder) return
-  const result = await invoke<ScanResult>('scan_audio_paths_with_options', { paths: [folder], recursive: true, sortFiles: true })
-  const before = inputs.value.length
-  addInputs(result.files || [])
-  const added = inputs.value.length - before
-  if (added) message.success(t('tools.folderScanned', { count: added }))
-  else message.info(t(result.files?.length ? 'tools.folderAlreadyAdded' : 'tools.folderEmpty'))
-  if (result.warnings?.length) message.warning(t('tools.folderScanWarnings', { count: result.warnings.length }))
+  inputScanning.value = true
+  try {
+    const result = await invoke<ScanResult>('scan_audio_paths_with_options', { paths: [folder], recursive: true, sortFiles: true })
+    const before = inputs.value.length
+    addInputs(result.files || [])
+    const added = inputs.value.length - before
+    if (added) message.success(t('tools.folderScanned', { count: added }))
+    else message.info(t(result.files?.length ? 'tools.folderAlreadyAdded' : 'tools.folderEmpty'))
+    if (result.warnings?.length) message.warning(t('tools.folderScanWarnings', { count: result.warnings.length }))
+  } finally {
+    inputScanning.value = false
+  }
 }
 async function run() {
   const submitted = new Set(inputs.value)
@@ -64,10 +70,16 @@ async function copyItems(items: TempoKeyItem[]) {
     <AudioToolHeader :icon="PulseOutline" :title="t('tools.tempo_keyTitle')" :description="t('tools.tempo_keyDescription')" />
 
     <div data-guide="tool-input" class="audio-tool-field">
-      <div class="audio-tool-field-heading"><label>{{ t('tools.inputFiles') }}</label><span>{{ t('tools.selectedCount', { count: inputs.length }) }}</span></div>
+      <div class="audio-tool-field-heading">
+        <label>{{ t('tools.inputFiles') }}</label>
+        <span style="display: inline-flex; align-items: center; gap: 10px">
+          {{ t('tools.selectedCount', { count: inputs.length }) }}
+          <n-button v-if="inputs.length > 0" text size="tiny" :disabled="state.anyBusy || inputScanning" @click="inputs = []">{{ t('tools.clearInputs') }}</n-button>
+        </span>
+      </div>
       <div class="audio-tool-picker-grid">
         <button class="audio-tool-picker" :disabled="state.anyBusy" @click="pickFiles"><n-icon :component="DocumentOutline" size="20" />{{ inputs.length ? t('tools.addFiles') : t('tools.chooseFiles') }}</button>
-        <button class="audio-tool-picker" :disabled="state.anyBusy" @click="pickFolder"><n-icon :component="FolderOpenOutline" size="20" />{{ t('tools.addInputFolder') }}</button>
+        <button class="audio-tool-picker" :disabled="state.anyBusy || inputScanning" @click="pickFolder"><n-icon :component="FolderOpenOutline" size="20" />{{ t('tools.addInputFolder') }}</button>
       </div>
       <div v-if="inputs.length" class="audio-tool-files"><div v-for="path in inputs" :key="path"><span :title="path">{{ fileName(path) }}</span><button :title="t('tools.removeFile')" :disabled="state.anyBusy" @click="inputs = inputs.filter(item => item !== path)"><n-icon :component="CloseCircleOutline" /></button></div></div>
     </div>

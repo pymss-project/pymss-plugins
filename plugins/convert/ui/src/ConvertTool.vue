@@ -37,19 +37,24 @@ const oggOptions = ['192k', '256k', '320k', '450k'].map(value => ({ label: value
 watch(() => settings.outputDir, value => { if (!outputDir.value) outputDir.value = value })
 function fileName(path: string) { return path.split(/[\\/]/).filter(Boolean).pop() || path }
 function addInputs(paths: string[]) {
-  const selected = [...new Set([...inputs.value, ...paths.filter(path => path.trim())])]
-  if (selected.length > 4096) { message.error(t('tools.convertFileLimit')); return }
-  inputs.value = selected
+  inputs.value = [...new Set([...inputs.value, ...paths.filter(path => path.trim())])]
 }
 async function pickFiles() { addInputs(await invoke<string[]>('pick_audio_files') || []) }
 async function pickFolder() {
-  const folder = await invoke<string | null>('pick_input_folder'); if (!folder) return
-  const result = await invoke<ScanResult>('scan_audio_paths_with_options', { paths: [folder], recursive: true, sortFiles: true })
-  const before = inputs.value.length; addInputs(result.files || [])
-  const added = inputs.value.length - before
-  if (added) message.success(t('tools.folderScanned', { count: added }))
-  else message.info(t(result.files?.length ? 'tools.folderAlreadyAdded' : 'tools.folderEmpty'))
-  if (result.warnings?.length) message.warning(t('tools.folderScanWarnings', { count: result.warnings.length }))
+  const folder = await invoke<string | null>('pick_input_folder')
+  if (!folder) return
+  inputScanning.value = true
+  try {
+    const result = await invoke<ScanResult>('scan_audio_paths_with_options', { paths: [folder], recursive: true, sortFiles: true })
+    const before = inputs.value.length
+    addInputs(result.files || [])
+    const added = inputs.value.length - before
+    if (added) message.success(t('tools.folderScanned', { count: added }))
+    else message.info(t(result.files?.length ? 'tools.folderAlreadyAdded' : 'tools.folderEmpty'))
+    if (result.warnings?.length) message.warning(t('tools.folderScanWarnings', { count: result.warnings.length }))
+  } finally {
+    inputScanning.value = false
+  }
 }
 async function pickOutput() { const value = await invoke<string | null>('pick_output_folder'); if (value) outputDir.value = value }
 async function run() {
@@ -63,7 +68,14 @@ const { dropZone: inputDropZone, dragging: inputDragging, scanning: inputScannin
   <div ref="inputDropZone" :aria-busy="inputScanning">
   <AudioToolPanel tool="convert" :status-title="t('tools.processingResult')" :status-hint="t('tools.convertHint')">
     <AudioToolHeader :icon="SwapHorizontalOutline" :title="t('tools.convertTitle')" :description="t('tools.convertDescription')" />
-    <div :class="{ 'audio-tool-drop--active': inputDragging }" :aria-busy="inputScanning" data-guide="tool-input" class="audio-tool-field"><div class="audio-tool-field-heading"><label>{{ t('tools.inputFiles') }}</label><span>{{ t('tools.selectedCount', { count: inputs.length }) }}</span></div>
+    <div :class="{ 'audio-tool-drop--active': inputDragging }" :aria-busy="inputScanning" data-guide="tool-input" class="audio-tool-field">
+      <div class="audio-tool-field-heading">
+        <label>{{ t('tools.inputFiles') }}</label>
+        <span style="display: inline-flex; align-items: center; gap: 10px">
+          {{ t('tools.selectedCount', { count: inputs.length }) }}
+          <n-button v-if="inputs.length > 0" text size="tiny" :disabled="state.anyBusy || inputScanning" @click="inputs = []">{{ t('tools.clearInputs') }}</n-button>
+        </span>
+      </div>
       <div class="audio-tool-picker-grid"><button class="audio-tool-picker" :disabled="state.anyBusy || inputScanning" @click="pickFiles"><n-icon :component="DocumentOutline" size="20" />{{ inputs.length ? t('tools.addFiles') : t('tools.chooseFiles') }}</button><button class="audio-tool-picker" :disabled="state.anyBusy || inputScanning" @click="pickFolder"><n-icon :component="FolderOpenOutline" size="20" />{{ t('tools.addInputFolder') }}</button></div>
       <div v-if="inputs.length" class="audio-tool-files"><div v-for="path in inputs" :key="path"><span :title="path">{{ fileName(path) }}</span><button :title="t('tools.removeFile')" :disabled="state.anyBusy" @click="inputs = inputs.filter(item => item !== path)"><n-icon :component="CloseCircleOutline" /></button></div></div>
     </div>

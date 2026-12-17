@@ -97,6 +97,7 @@
     "removeFile": "移除文件",
     "resultWarnings": "处理提示",
     "selectedCount": "已选择 {count} 个文件",
+    "clearInputs": "清空列表",
     "skippedCount": "已跳过 {count} 个文件",
     "statusReady": "等待任务",
     "tempoKeyDurationLimit": "音频时长超过单个文件的分析上限（30 分钟），请截取较短片段后重试。",

@@ -29,7 +29,6 @@
     "completedWithWarnings": "Completed with notices",
     "containerFormat": "Container",
     "dropFolder": "Drop one folder containing audio files.",
-    "dropLimit": "Drop up to {count} files or folders at a time.",
     "dropNoAudio": "No supported audio files were found.",
     "dropSingle": "This tool accepts one audio file at a time.",
     "dropWarnings": "Skipped {count} unsupported or unreadable paths.",

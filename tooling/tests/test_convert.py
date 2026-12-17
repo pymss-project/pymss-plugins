@@ -5,6 +5,7 @@ import tempfile
 import unittest
 import wave
 from pathlib import Path
+from unittest.mock import patch
 
 from pymss.operations import OperationContext, OperationError, create_runtime
 
@@ -39,6 +40,17 @@ class ConvertTests(unittest.TestCase):
     def run_batch(self, paths, **kwargs):
         params = {"output_dir": str(self.work / "output"), "wav_bit_depth": "PCM-16", **kwargs.pop("params", {})}
         return self.runtime.run("pymss.convert.batch", inputs={"files": {"paths": paths}}, params=params, **kwargs)["report"]
+
+    def test_large_batch_converts_every_input(self):
+        inputs = [f"{index}.wav" for index in range(4097)]
+        with patch.object(Path, "is_file", return_value=True), patch("pymss.operations.default_runtime") as runtime:
+            runtime.return_value.run.return_value = {"audio_file": "output.wav"}
+            report = self.run_batch(inputs)
+        self.assertEqual(report["succeeded"], len(inputs))
+
+    def test_empty_batch_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "At least one input audio file is required"):
+            self.run_batch([])
 
     def test_batch_deduplicates_and_preserves_same_named_files(self):
         first, second = self.source("a/source.wav"), self.source("b/source.wav")

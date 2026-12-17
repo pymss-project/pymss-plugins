@@ -67,6 +67,6 @@
   ],
   "pluginApiVersion": 2,
   "pluginId": "pymss.tempo_key",
-  "pluginVersion": "0.3.1",
-  "sourceDigest": "1ddafa29cd4cdfd9a1b8b9f10e577b9a87d8fed12e3fe269961c193845dabda0"
+  "pluginVersion": "0.3.2",
+  "sourceDigest": "d8920a7da252b96bdd9d8390de7f40d4ff54c19f029d1fa3bacf280a8951e1bc"
 }

@@ -25,6 +25,6 @@
   ],
   "pluginApiVersion": 2,
   "pluginId": "pymss.inspect",
-  "pluginVersion": "0.2.2",
-  "sourceDigest": "29a4b459bff35beb01af8a57dc7122a05278930fc7ddea7b32326fda46f8d82c"
+  "pluginVersion": "0.2.3",
+  "sourceDigest": "3bba63d8fb5055a4d4d787dfe3d9f5e81c288f8a4c8e545726e0f8be33d5d620"
 }

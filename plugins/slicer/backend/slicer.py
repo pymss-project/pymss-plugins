@@ -19,7 +19,6 @@ from .slicer_core import Slicer
 
 OUTPUT_FORMATS = {"wav", "flac", "mp3"}
 ANALYSIS_SAMPLE_RATE = 16000
-MAX_FILES = 4096
 FILE_ERRORS = (subprocess.CalledProcessError, RuntimeError, ValueError, OSError)
 NO_SEGMENTS = "No non-silent audio segments were detected"
 
@@ -99,8 +98,6 @@ def _slice_audio(payload: dict[str, Any]) -> dict[str, Any]:
     raw_inputs = payload.get("inputs")
     if not isinstance(raw_inputs, list) or not raw_inputs:
         raise ValueError("At least one input audio file is required")
-    if len(raw_inputs) > MAX_FILES:
-        raise ValueError(f"A maximum of {MAX_FILES} files can be sliced at once")
     output_format = str(payload.get("outputFormat") or "wav").lower()
     threshold = _number_parameter(payload, "threshold", -40)
     min_length = _number_parameter(payload, "minLength", 5000, integer=True)

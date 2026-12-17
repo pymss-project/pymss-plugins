@@ -126,6 +126,7 @@
     "removeFile": "Remove file",
     "resultWarnings": "Processing notices",
     "selectedCount": "{count} file(s) selected",
+    "clearInputs": "Clear list",
     "skippedCount": "Skipped {count} file(s)",
     "startLoudness": "Match loudness",
     "statusReady": "Ready",

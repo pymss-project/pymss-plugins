@@ -97,6 +97,7 @@
     "removeFile": "Remove file",
     "resultWarnings": "Processing notices",
     "selectedCount": "{count} file(s) selected",
+    "clearInputs": "Clear list",
     "skippedCount": "Skipped {count} file(s)",
     "statusReady": "Ready",
     "tempoKeyDurationLimit": "The audio exceeds the per-file analysis limit of 30 minutes. Trim it to a shorter clip and try again.",

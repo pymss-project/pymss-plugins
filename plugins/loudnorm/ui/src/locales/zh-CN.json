@@ -126,6 +126,7 @@
     "removeFile": "移除文件",
     "resultWarnings": "处理提示",
     "selectedCount": "已选择 {count} 个文件",
+    "clearInputs": "清空列表",
     "skippedCount": "已跳过 {count} 个文件",
     "startLoudness": "开始匹配响度",
     "statusReady": "等待任务",

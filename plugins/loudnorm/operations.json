@@ -53,6 +53,6 @@
   ],
   "pluginApiVersion": 2,
   "pluginId": "pymss.loudnorm",
-  "pluginVersion": "0.4.3",
-  "sourceDigest": "b82cdb4c562764a222653eee5d98e3bcf0ac91bbef2799e6bea1135d9a3ee107"
+  "pluginVersion": "0.4.4",
+  "sourceDigest": "07617126d41418b66df7588e1cd5ff4863b8add4da0e19fd33b7cdf940a79fcd"
 }

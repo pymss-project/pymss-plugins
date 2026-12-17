@@ -14,6 +14,7 @@ import json
 import math
 import subprocess
 import tempfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +36,6 @@ ANALYSIS_CHUNK_FRAMES = 1000
 MIN_OUTPUT_SECONDS = 0.02
 DEFAULT_THRESHOLD = -45.0
 OUTPUT_FORMATS = {"wav", "flac", "mp3"}
-MAX_FILES = 4096
 FILE_ERRORS = (subprocess.CalledProcessError, RuntimeError, ValueError, OSError)
 
 
@@ -171,8 +171,6 @@ def trim_audio(payload: dict[str, Any]) -> dict[str, Any]:
     raw_inputs = payload.get("inputs")
     if not isinstance(raw_inputs, list) or not raw_inputs:
         raise ValueError("At least one input audio file is required")
-    if len(raw_inputs) > MAX_FILES:
-        raise ValueError(f"A maximum of {MAX_FILES} files can be trimmed at once")
 
     output_format = str(payload.get("outputFormat") or "wav").lower()
     if output_format not in OUTPUT_FORMATS:
@@ -184,6 +182,10 @@ def trim_audio(payload: dict[str, Any]) -> dict[str, Any]:
     min_run = _number(payload.get("minRun"), 30, integer=True, label="minRun")
     fade_in = _number(payload.get("fadeIn"), 0, integer=True, label="fadeIn")
     fade_out = _number(payload.get("fadeOut"), 0, integer=True, label="fadeOut")
+    concurrency = _number(payload.get("concurrency"), 4, label="concurrency")
+    if concurrency != int(concurrency) or not 1 <= concurrency <= 16:
+        raise ValueError("concurrency must be an integer between 1 and 16")
+    concurrency = int(concurrency)
     if hop_size <= 0:
         raise ValueError("hopSize must be greater than zero")
     for name, value in (("keepHead", keep_head), ("keepTail", keep_tail),
@@ -194,98 +196,107 @@ def trim_audio(payload: dict[str, Any]) -> dict[str, Any]:
     inputs = [_require_file(value, "Input audio") for value in raw_inputs]
     output_dir = _require_directory(payload.get("outputDir"), "Output directory", create=True)
 
-    plans: list[dict[str, Any]] = []
-    skipped: list[dict[str, str]] = []
+    skipped: dict[int, str] = {}
     first_error = None
 
-    def record_error(submitted: str, source: Path, error: Exception) -> None:
+    def run_phase(phase: str, indices: range | list[int], worker):
         nonlocal first_error
-        detail = _subprocess_detail(error) if isinstance(error, subprocess.CalledProcessError) else str(error)
-        message = f"{source.name}: {detail}"
-        skipped.append({"path": submitted, "message": message})
-        first_error = first_error or message
-
-    for index, input_path in enumerate(inputs, start=1):
+        results = {}
+        first_failed_index = None
+        total = len(indices)
         emit("audio_tool_progress", {
-            "operation": "trim", "phase": "analyzing_silence", "completed": index - 1,
-            "total": len(inputs), "current": input_path.name,
+            "operation": "trim", "phase": phase, "completed": 0, "total": total, "current": "",
         })
-        submitted = str(raw_inputs[index - 1])
+        executor = ThreadPoolExecutor(max_workers=concurrency)
         try:
-            channels = _channel_count(input_path)
-            db, duration = _frame_db(input_path, hop_size, channels)
-        except FILE_ERRORS as error:
-            record_error(submitted, input_path, error)
-            continue
-        bounds = _bounds(db, threshold, min_run, hop_size)
-        content_start, content_end = bounds or (0.0, 0.0)
-        start = max(0.0, content_start - keep_head / 1000.0)
-        end = min(duration, content_end + keep_tail / 1000.0)
-        if bounds is None or end - start < MIN_OUTPUT_SECONDS:
-            skipped.append({
-                "path": submitted,
-                "message": f"No sustained audio was detected above {threshold:g} dB",
-            })
-            continue
-        plans.append({
-            "source": input_path, "submitted": submitted,
-            "duration": duration, "start": start, "end": end,
-        })
+            # 只在进度上报成功后补入下一个文件，取消时无需排空整个批次。
+            pending = {executor.submit(worker, i): i for i in indices[:concurrency]}
+            remaining = iter(indices[concurrency:])
+            for completed in range(1, total + 1):
+                future = next(as_completed(pending))
+                index = pending.pop(future)
+                source = inputs[index]
+                emit("audio_tool_progress", {
+                    "operation": "trim", "phase": phase, "completed": completed,
+                    "total": total, "current": source.name,
+                })
+                try:
+                    result = future.result()
+                except FILE_ERRORS as error:
+                    detail = _subprocess_detail(error) if isinstance(error, subprocess.CalledProcessError) else str(error)
+                    skipped[index] = f"{source.name}: {detail}"
+                    if first_failed_index is None or index < first_failed_index:
+                        first_failed_index = index
+                else:
+                    if result is None:
+                        skipped[index] = f"No sustained audio was detected above {threshold:g} dB"
+                    else:
+                        results[index] = result
+                next_index = next(remaining, None)
+                if next_index is not None:
+                    pending[executor.submit(worker, next_index)] = next_index
+        finally:
+            executor.shutdown(wait=True, cancel_futures=True)
+        if first_failed_index is not None and first_error is None:
+            first_error = skipped[first_failed_index]
+        return results
 
-    total = len(plans)
-    output_paths: list[str] = []
-    trimmed: list[dict[str, Any]] = []
-    processed: list[str] = []
-    for written, plan in enumerate(plans):
-        input_path: Path = plan["source"]
-        emit("audio_tool_progress", {
-            "operation": "trim", "phase": "writing_segments", "completed": written,
-            "total": total, "current": input_path.name,
-        })
-        start, end = plan["start"], plan["end"]
+    def analyze(index: int) -> tuple[float, float, float] | None:
+        input_path = inputs[index]
+        channels = _channel_count(input_path)
+        db, duration = _frame_db(input_path, hop_size, channels)
+        bounds = _bounds(db, threshold, min_run, hop_size)
+        if bounds is None:
+            return None
+        start = max(0.0, bounds[0] - keep_head / 1000.0)
+        end = min(duration, bounds[1] + keep_tail / 1000.0)
+        if end - start < MIN_OUTPUT_SECONDS:
+            return None
+        return start, end, duration
+
+    plans = run_phase("analyzing_silence", range(len(inputs)), analyze)
+
+    def write(index: int) -> Path:
+        input_path = inputs[index]
+        start, end, _ = plans[index]
         name = (f"{input_path.stem}_trimmed_{round(start * 1000):08d}-"
                 f"{round(end * 1000):08d}.{output_format}")
-        try:
-            output_path = _available_path(output_dir / name)
-            output_path = _render_output(
-                output_path,
-                lambda temporary, src=input_path, s=start, e=end: _render_segment(
-                    src, temporary, s, e, output_format, fade_in, fade_out),
-            )
-        except FILE_ERRORS as error:
-            record_error(plan["submitted"], input_path, error)
-            continue
-        output_paths.append(str(output_path))
-        trimmed.append({
-            "sourcePath": str(input_path),
-            "outputPath": str(output_path),
-            "start": start,
-            "end": end,
-            "duration": end - start,
-            "sourceDuration": plan["duration"],
-            "headTrimmed": start,
-            "tailTrimmed": max(0.0, plan["duration"] - end),
-            "threshold": threshold,
-        })
-        processed.append(plan["submitted"])
+        return _render_output(
+            _available_path(output_dir / name),
+            lambda temporary: _render_segment(input_path, temporary, start, end, output_format, fade_in, fade_out),
+        )
 
-    if not output_paths:
+    outputs = run_phase("writing_segments", sorted(plans), write)
+    if not outputs:
         if first_error:
             raise RuntimeError(first_error)
         raise ValueError(f"No sustained audio was detected above {threshold:g} dB in the selected files")
 
-    emit("audio_tool_progress", {
-        "operation": "trim", "phase": "writing_segments", "completed": total,
-        "total": total, "current": "",
-    })
+    trimmed = []
+    processed = []
+    for index in sorted(outputs):
+        start, end, duration = plans[index]
+        trimmed.append({
+            "sourcePath": str(inputs[index]),
+            "outputPath": str(outputs[index]),
+            "start": start,
+            "end": end,
+            "duration": end - start,
+            "sourceDuration": duration,
+            "headTrimmed": start,
+            "tailTrimmed": max(0.0, duration - end),
+            "threshold": threshold,
+        })
+        processed.append(str(raw_inputs[index]))
+
     return {
         "operation": "trim",
         "outputDir": str(output_dir),
-        "outputPaths": output_paths,
-        "succeeded": len(output_paths),
+        "outputPaths": [item["outputPath"] for item in trimmed],
+        "succeeded": len(trimmed),
         "sourceCount": len(inputs),
         "processedInputs": processed,
-        "skipped": skipped,
+        "skipped": [{"path": str(raw_inputs[i]), "message": skipped[i]} for i in sorted(skipped)],
         "trimmed": trimmed,
         "keptDuration": sum(item["duration"] for item in trimmed),
     }

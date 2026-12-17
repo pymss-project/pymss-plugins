@@ -25,6 +25,6 @@
   ],
   "pluginApiVersion": 2,
   "pluginId": "pymss.slicer",
-  "pluginVersion": "0.2.3",
-  "sourceDigest": "9d1d17c2cca42f1bf9171b8d9375ad4ac88b3c7e29cdfdb986c12a56c90a6574"
+  "pluginVersion": "0.2.4",
+  "sourceDigest": "8bd3a2517750fb40c9841d306414580a33ed749d893b581537ee24d063b4295b"
 }

@@ -7,12 +7,13 @@ import tempfile
 import tomllib
 import unittest
 import wave
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import numpy as np
 
-from pymss.operations import OperationContext, create_runtime
+from pymss.operations import OperationContext, OperationError, create_runtime
 from pymss.plugins.kit import ffmpeg_path, operation_context
 
 from plugins.trim.backend import trim
@@ -194,13 +195,78 @@ class TrimToolTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, r"^first\.wav: write failed$"):
                 trim.trim_audio(request)
 
-    def test_file_limit_precedes_path_validation(self):
-        missing = str(self.root / "missing.wav")
-        with self.assertRaisesRegex(ValueError, "4096"):
-            trim.trim_audio({"inputs": [missing] * 4097})
-        for count in (201, 4096):
-            with self.subTest(count=count), self.assertRaisesRegex(ValueError, "Input audio"):
-                trim.trim_audio({"inputs": [missing] * count})
+    def test_large_batch_uses_four_workers_by_default(self):
+        source = self.root / "sound.wav"
+        request = {"inputs": [str(source)] * 4097, "outputDir": str(self.root / "out")}
+        with (
+            patch.object(trim, "_require_file", lambda value, label: source),
+            patch.object(trim, "_channel_count", lambda path: 1),
+            patch.object(trim, "_frame_db", lambda *args: (None, 1.0)),
+            patch.object(trim, "_bounds", lambda *args: (0.0, 1.0)),
+            patch.object(trim, "_available_path", lambda path: path),
+            patch.object(trim, "_render_output", lambda path, write: path),
+            patch.object(trim, "emit", lambda *args: None),
+            patch.object(trim, "ThreadPoolExecutor", wraps=ThreadPoolExecutor) as pool,
+        ):
+            report = trim.trim_audio(request)
+        self.assertEqual(report["succeeded"], 4097)
+        self.assertEqual(pool.call_args_list, [call(max_workers=4), call(max_workers=4)])
+
+    def test_concurrency_is_validated_before_paths(self):
+        for value in (0, 17, 1.5):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "concurrency must be an integer between 1 and 16"):
+                trim.trim_audio({"inputs": ["missing.wav"], "concurrency": value})
+
+    def test_parallel_results_match_serial_in_input_order(self):
+        broken = self.root / "broken.wav"
+        broken.write_bytes(b"not audio")
+        silent = self.write_samples("silent.wav", self.silence(0.2))
+        sounds = [
+            self.write_samples(name, np.concatenate([self.silence(head), self.tone(0.1), self.silence(0.1)]))
+            for name, head in (("z.wav", 0.3), ("a.wav", 0.1), ("b.wav", 0.2))
+        ]
+        inputs = [str(path) for path in (sounds[0], silent, sounds[1], broken, sounds[2])]
+        reports = [
+            self.trim(inputs=inputs, concurrency=n, outputDir=str(self.root / f"out-{n}"))
+            for n in (1, 4)
+        ]
+        expected = list(map(str, sounds))
+        for report in reports:
+            self.assertEqual(report["processedInputs"], expected)
+            self.assertEqual([item["sourcePath"] for item in report["trimmed"]], expected)
+            self.assertEqual([item["path"] for item in report["skipped"]], [str(silent), str(broken)])
+            self.assertEqual(report["outputPaths"], [item["outputPath"] for item in report["trimmed"]])
+
+        def segments(report):
+            return [(Path(item["outputPath"]).name, item["start"], item["end"]) for item in report["trimmed"]]
+
+        self.assertEqual(segments(reports[0]), segments(reports[1]))
+
+    def test_cancel_stops_dispatch_in_either_phase(self):
+        source = self.write_samples("sound.wav", self.tone(0.1))
+        request = {"inputs": [str(source)] * 12, "outputDir": str(self.root / "out"), "concurrency": 4}
+        for phase in ("analyzing_silence", "writing_segments"):
+            def cancel(event, progress):
+                if progress["phase"] == phase and progress["completed"] == 2:
+                    raise OperationError("cancelled")
+
+            with (
+                self.subTest(phase=phase),
+                patch.object(trim, "emit", side_effect=cancel) as emit,
+                patch.object(trim, "_channel_count", return_value=1) as analyze,
+                patch.object(trim, "_frame_db", return_value=(np.array([0.0] * 10), 0.1)),
+                patch.object(trim, "_render_output", return_value=self.root / "out.wav") as render,
+            ):
+                with self.assertRaisesRegex(OperationError, "cancelled"):
+                    trim.trim_audio(request)
+                self.assertEqual(emit.call_args.args[1], {
+                    "operation": "trim", "phase": phase, "completed": 2, "total": 12, "current": source.name,
+                })
+                if phase == "analyzing_silence":
+                    self.assertLessEqual(analyze.call_count, 5)
+                    render.assert_not_called()
+                else:
+                    self.assertLessEqual(render.call_count, 5)
 
     def test_streamed_levels_match_full_decode_across_chunks_and_partial_hop(self):
         source = self.write_samples("stereo.wav", self.tone(2.0135), self.tone(2.0135, 733))

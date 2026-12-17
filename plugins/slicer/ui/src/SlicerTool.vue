@@ -24,7 +24,19 @@ watch(() => settings.outputDir, value => { if (!outputDir.value) outputDir.value
 function fileName(path: string) { return path.split(/[\\/]/).filter(Boolean).pop() || path }
 function add(paths: string[]) { const current = new Set(inputs.value); inputs.value = [...inputs.value, ...paths.filter(path => path && !current.has(path))] }
 async function pickFiles() { add(await invoke<string[]>('pick_audio_files') || []) }
-async function pickFolder() { const folder = await invoke<string | null>('pick_input_folder'); if (!folder) return; const result = await invoke<ScanResult>('scan_audio_paths_with_options', { paths: [folder], recursive: true, sortFiles: true }); const before = inputs.value.length; add(result.files || []); message.info(t(inputs.value.length > before ? 'tools.folderScanned' : 'tools.folderEmpty', { count: inputs.value.length - before })) }
+async function pickFolder() {
+  const folder = await invoke<string | null>('pick_input_folder')
+  if (!folder) return
+  inputScanning.value = true
+  try {
+    const result = await invoke<ScanResult>('scan_audio_paths_with_options', { paths: [folder], recursive: true, sortFiles: true })
+    const before = inputs.value.length
+    add(result.files || [])
+    message.info(t(inputs.value.length > before ? 'tools.folderScanned' : 'tools.folderEmpty', { count: inputs.value.length - before }))
+  } finally {
+    inputScanning.value = false
+  }
+}
 async function pickOutput() { const path = await invoke<string | null>('pick_output_folder'); if (path) outputDir.value = path }
 async function run() {
   if (!valid.value) return void message.error(t('tools.slicerParameterError'))
@@ -39,7 +51,15 @@ const { dropZone: inputDropZone, dragging: inputDragging, scanning: inputScannin
 </script>
 <template><AudioToolPanel tool="slicer" :status-title="t('tools.processingResult')" :status-hint="t('tools.slicerHint')">
   <AudioToolHeader :icon="CutOutline" :title="t('tools.slicerTitle')" :description="t('tools.slicerDescription')" />
-  <div ref="inputDropZone" :class="{ 'audio-tool-drop--active': inputDragging }" :aria-busy="inputScanning" data-guide="tool-input" class="audio-tool-field"><div class="audio-tool-field-heading"><label>{{ t('tools.inputFiles') }}</label><span>{{ t('tools.selectedCount', { count: inputs.length }) }}</span></div><div class="audio-tool-picker-grid"><button class="audio-tool-picker" :disabled="state.anyBusy || inputScanning" @click="pickFiles"><n-icon :component="DocumentOutline" size="20" />{{ t('tools.chooseFiles') }}</button><button class="audio-tool-picker" :disabled="state.anyBusy || inputScanning" @click="pickFolder"><n-icon :component="FolderOpenOutline" size="20" />{{ t('tools.addInputFolder') }}</button></div><div v-if="inputs.length" class="audio-tool-files"><div v-for="path in inputs" :key="path"><span :title="path">{{ fileName(path) }}</span><button :disabled="state.anyBusy" @click="inputs = inputs.filter(item => item !== path)"><n-icon :component="CloseCircleOutline" /></button></div></div></div>
+  <div ref="inputDropZone" :class="{ 'audio-tool-drop--active': inputDragging }" :aria-busy="inputScanning" data-guide="tool-input" class="audio-tool-field">
+    <div class="audio-tool-field-heading">
+      <label>{{ t('tools.inputFiles') }}</label>
+      <span style="display: inline-flex; align-items: center; gap: 10px">
+        {{ t('tools.selectedCount', { count: inputs.length }) }}
+        <n-button v-if="inputs.length > 0" text size="tiny" :disabled="state.anyBusy || inputScanning" @click="inputs = []">{{ t('tools.clearInputs') }}</n-button>
+      </span>
+    </div>
+    <div class="audio-tool-picker-grid"><button class="audio-tool-picker" :disabled="state.anyBusy || inputScanning" @click="pickFiles"><n-icon :component="DocumentOutline" size="20" />{{ t('tools.chooseFiles') }}</button><button class="audio-tool-picker" :disabled="state.anyBusy || inputScanning" @click="pickFolder"><n-icon :component="FolderOpenOutline" size="20" />{{ t('tools.addInputFolder') }}</button></div><div v-if="inputs.length" class="audio-tool-files"><div v-for="path in inputs" :key="path"><span :title="path">{{ fileName(path) }}</span><button :disabled="state.anyBusy" @click="inputs = inputs.filter(item => item !== path)"><n-icon :component="CloseCircleOutline" /></button></div></div></div>
   <div class="audio-tool-field"><label>{{ t('tools.outputDirectory') }}</label><div class="audio-tool-path"><n-input :value="outputDir" readonly /><n-button secondary :disabled="state.anyBusy" @click="pickOutput"><template #icon><n-icon :component="FolderOpenOutline" /></template>{{ t('common.browse') }}</n-button></div></div>
   <div class="audio-tool-grid audio-tool-grid--three"><div class="audio-tool-field"><label>{{ t('tools.silenceThreshold') }}</label><n-input-number v-model:value="threshold" :min="-100" :max="0"><template #suffix>dB</template></n-input-number></div><div class="audio-tool-field"><label>{{ t('tools.minimumClipLength') }}</label><n-input-number v-model:value="minLength" :min="10"><template #suffix>ms</template></n-input-number></div><div class="audio-tool-field"><label>{{ t('tools.minimumSilence') }}</label><n-input-number v-model:value="minInterval" :min="10"><template #suffix>ms</template></n-input-number></div><div class="audio-tool-field"><label>{{ t('tools.maximumKeptSilence') }}</label><n-input-number v-model:value="maxSilKept" :min="10"><template #suffix>ms</template></n-input-number></div><div class="audio-tool-field"><label>{{ t('tools.analysisHop') }}</label><n-input-number v-model:value="hopSize" :min="1"><template #suffix>ms</template></n-input-number></div><div class="audio-tool-field"><label>{{ t('tools.outputFormat') }}</label><n-select v-model:value="outputFormat" :options="formats" /></div></div>
   <n-alert v-if="!valid" type="error" :bordered="false">{{ t('tools.slicerParameterError') }}</n-alert>

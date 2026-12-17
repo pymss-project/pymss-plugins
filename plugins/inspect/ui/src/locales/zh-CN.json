@@ -29,7 +29,6 @@
     "completedWithWarnings": "处理完成，请检查提示",
     "containerFormat": "容器格式",
     "dropFolder": "请拖入一个包含音频文件的文件夹。",
-    "dropLimit": "每次最多拖入 {count} 个文件或文件夹。",
     "dropNoAudio": "未找到可用的音频文件。",
     "dropSingle": "此工具一次只能接收一个音频文件。",
     "dropWarnings": "已跳过 {count} 个不支持或无法读取的路径。",
