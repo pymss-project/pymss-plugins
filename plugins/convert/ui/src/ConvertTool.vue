@@ -4,21 +4,22 @@ import { toolRef } from '@/sdk'
 import { invoke } from '@tauri-apps/api/core'
 import { useI18n } from 'vue-i18n'
 import { useMessage } from 'naive-ui'
-import { CloseCircleOutline, DocumentOutline, FolderOpenOutline, SwapHorizontalOutline } from '@vicons/ionicons5'
+import { DocumentOutline, FolderOpenOutline, SwapHorizontalOutline } from '@vicons/ionicons5'
 import { useSettingsStore } from '@/stores/settings'
 import AudioToolPanel from '@/features/audio-tools/shared/AudioToolPanel.vue'
 import AudioToolHeader from '@/features/audio-tools/shared/AudioToolHeader.vue'
+import AudioToolInputList from '@/features/audio-tools/shared/AudioToolInputList.vue'
 import { useAudioToolRuntime } from '@/features/audio-tools/runtime'
 import { remainingBatchInputs } from '@/features/audio-tools/batchInputs'
+import { useBatchInputs } from '@/features/audio-tools/useBatchInputs'
 import { useAudioInputDrop } from '@/features/audio-tools/useAudioInputDrop'
 
-type ScanResult = { files: string[]; warnings: string[] }
 const { t } = useI18n()
 const message = useMessage()
 const settings = useSettingsStore()
 const runtime = useAudioToolRuntime()
 const state = runtime.stateFor('convert')
-const inputs = toolRef<string[]>('inputs', [], 'files')
+const { inputs, folders, scanning: folderScanning, fileCount, addFiles, addDropped, pickFolder, remove, clear, prepare, settle } = useBatchInputs('files')
 const outputDir = toolRef('outputDir', settings.outputDir, 'output_dir')
 const outputFormat = toolRef('outputFormat', 'wav', 'format')
 const sampleRate = toolRef('sampleRate', 44100, 'sample_rate')
@@ -36,33 +37,15 @@ const mp3Options = ['192k', '256k', '320k'].map(value => ({ label: value, value 
 const oggOptions = ['192k', '256k', '320k', '450k'].map(value => ({ label: value, value }))
 watch(() => settings.outputDir, value => { if (!outputDir.value) outputDir.value = value })
 function fileName(path: string) { return path.split(/[\\/]/).filter(Boolean).pop() || path }
-function addInputs(paths: string[]) {
-  inputs.value = [...new Set([...inputs.value, ...paths.filter(path => path.trim())])]
-}
-async function pickFiles() { addInputs(await invoke<string[]>('pick_audio_files') || []) }
-async function pickFolder() {
-  const folder = await invoke<string | null>('pick_input_folder')
-  if (!folder) return
-  inputScanning.value = true
-  try {
-    const result = await invoke<ScanResult>('scan_audio_paths_with_options', { paths: [folder], recursive: true, sortFiles: true })
-    const before = inputs.value.length
-    addInputs(result.files || [])
-    const added = inputs.value.length - before
-    if (added) message.success(t('tools.folderScanned', { count: added }))
-    else message.info(t(result.files?.length ? 'tools.folderAlreadyAdded' : 'tools.folderEmpty'))
-    if (result.warnings?.length) message.warning(t('tools.folderScanWarnings', { count: result.warnings.length }))
-  } finally {
-    inputScanning.value = false
-  }
-}
+async function pickFiles() { addFiles(await invoke<string[]>('pick_audio_files') || []) }
 async function pickOutput() { const value = await invoke<string | null>('pick_output_folder'); if (value) outputDir.value = value }
 async function run() {
-  const submitted = new Set(inputs.value)
-  const result = await runtime.execute('convert', { inputs: [...submitted], outputDir: outputDir.value, outputFormat: outputFormat.value, sampleRate: sampleRate.value, channels: channels.value, wavBitDepth: wavBitDepth.value, flacBitDepth: flacBitDepth.value, mp3BitRate: mp3BitRate.value, oggBitRate: oggBitRate.value })
-  if (result?.operation === 'convert') inputs.value = remainingBatchInputs(inputs.value, submitted, result)
+  const batch = await prepare()
+  if (!batch.files.length) return
+  const result = await runtime.execute('convert', { inputs: batch.files, outputDir: outputDir.value, outputFormat: outputFormat.value, sampleRate: sampleRate.value, channels: channels.value, wavBitDepth: wavBitDepth.value, flacBitDepth: flacBitDepth.value, mp3BitRate: mp3BitRate.value, oggBitRate: oggBitRate.value })
+  if (result?.operation === 'convert') settle(batch, remainingBatchInputs(batch.files, new Set(batch.files), result))
 }
-const { dropZone: inputDropZone, dragging: inputDragging, scanning: inputScanning } = useAudioInputDrop({ disabled: () => state.value.anyBusy, accept: addInputs })
+const { dropZone: inputDropZone, dragging: inputDragging, scanning: inputScanning } = useAudioInputDrop({ disabled: () => state.value.anyBusy, accept: addDropped })
 </script>
 <template>
   <div ref="inputDropZone" :aria-busy="inputScanning">
@@ -72,17 +55,17 @@ const { dropZone: inputDropZone, dragging: inputDragging, scanning: inputScannin
       <div class="audio-tool-field-heading">
         <label>{{ t('tools.inputFiles') }}</label>
         <span style="display: inline-flex; align-items: center; gap: 10px">
-          {{ t('tools.selectedCount', { count: inputs.length }) }}
-          <n-button v-if="inputs.length > 0" text size="tiny" :disabled="state.anyBusy || inputScanning" @click="inputs = []">{{ t('tools.clearInputs') }}</n-button>
+          {{ t('tools.selectedCount', { count: fileCount }) }}
+          <n-button v-if="inputs.length > 0" text size="tiny" :disabled="state.anyBusy || inputScanning || folderScanning" @click="clear">{{ t('tools.clearInputs') }}</n-button>
         </span>
       </div>
-      <div class="audio-tool-picker-grid"><button class="audio-tool-picker" :disabled="state.anyBusy || inputScanning" @click="pickFiles"><n-icon :component="DocumentOutline" size="20" />{{ inputs.length ? t('tools.addFiles') : t('tools.chooseFiles') }}</button><button class="audio-tool-picker" :disabled="state.anyBusy || inputScanning" @click="pickFolder"><n-icon :component="FolderOpenOutline" size="20" />{{ t('tools.addInputFolder') }}</button></div>
-      <div v-if="inputs.length" class="audio-tool-files"><div v-for="path in inputs" :key="path"><span :title="path">{{ fileName(path) }}</span><button :title="t('tools.removeFile')" :disabled="state.anyBusy" @click="inputs = inputs.filter(item => item !== path)"><n-icon :component="CloseCircleOutline" /></button></div></div>
+      <div class="audio-tool-picker-grid"><button class="audio-tool-picker" :disabled="state.anyBusy || inputScanning || folderScanning" @click="pickFiles"><n-icon :component="DocumentOutline" size="20" />{{ inputs.length ? t('tools.addFiles') : t('tools.chooseFiles') }}</button><button class="audio-tool-picker" :disabled="state.anyBusy || inputScanning || folderScanning" @click="pickFolder"><n-icon :component="FolderOpenOutline" size="20" />{{ t('tools.addInputFolder') }}</button></div>
+      <AudioToolInputList :inputs="inputs" :folders="folders" :disabled="state.anyBusy || folderScanning" @remove="remove" />
     </div>
     <div class="audio-tool-field"><label>{{ t('tools.outputDirectory') }}</label><div class="audio-tool-path"><n-input :value="outputDir" readonly :placeholder="t('tools.chooseOutputDirectory')" /><n-button secondary :disabled="state.anyBusy" @click="pickOutput"><template #icon><n-icon :component="FolderOpenOutline" /></template>{{ t('common.browse') }}</n-button></div></div>
     <div class="audio-tool-grid audio-tool-grid--four"><div class="audio-tool-field"><label>{{ t('tools.outputFormat') }}</label><n-select v-model:value="outputFormat" :options="formatOptions" :disabled="state.anyBusy" /></div><div class="audio-tool-field"><label>{{ t('tools.sampleRate') }}</label><n-select v-model:value="sampleRate" :options="sampleRateOptions" :disabled="state.anyBusy" /></div><div class="audio-tool-field"><label>{{ t('tools.channels') }}</label><n-select v-model:value="channels" :options="channelOptions" :disabled="state.anyBusy" /></div><div class="audio-tool-field"><label>{{ t('tools.quality') }}</label><n-select v-if="outputFormat === 'wav'" v-model:value="wavBitDepth" :options="wavOptions" :disabled="state.anyBusy" /><n-select v-else-if="outputFormat === 'flac'" v-model:value="flacBitDepth" :options="flacOptions" :disabled="state.anyBusy" /><n-select v-else-if="outputFormat === 'mp3'" v-model:value="mp3BitRate" :options="mp3Options" :disabled="state.anyBusy" /><n-select v-else v-model:value="oggBitRate" :options="oggOptions" :disabled="state.anyBusy" /></div></div>
     <n-alert v-if="channels === 2" type="info" :bordered="false">{{ t('tools.stereoFromMonoHint') }}</n-alert>
-    <div class="audio-tool-actions"><n-button type="primary" :loading="state.busy" :disabled="state.anyBusy || inputScanning || !inputs.length || !outputDir" @click="run">{{ t('tools.startConvert') }}</n-button></div>
+    <div class="audio-tool-actions"><n-button type="primary" :loading="state.busy" :disabled="state.anyBusy || inputScanning || folderScanning || !inputs.length || !outputDir" @click="run">{{ t('tools.startConvert') }}</n-button></div>
   </AudioToolPanel>
   </div>
 </template>

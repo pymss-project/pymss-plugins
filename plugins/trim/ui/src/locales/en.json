@@ -128,6 +128,10 @@
     "trimKeepTail": "Keep tail (ms)",
     "trimMinRun": "Minimum sound (ms)",
     "trimFadeIn": "Fade in (ms)",
-    "trimFadeOut": "Fade out (ms)"
+    "trimFadeOut": "Fade out (ms)",
+    "folderAlreadyAdded": "All audio files in the folder have already been added",
+    "folderScanWarnings": "Folder scan completed with {count} unreadable path(s)",
+    "removeFile": "Remove file",
+    "folderFileCount": "{count} file(s)"
   }
 }

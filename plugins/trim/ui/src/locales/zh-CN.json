@@ -128,6 +128,10 @@
     "trimKeepTail": "结尾保留",
     "trimMinRun": "最短持续",
     "trimFadeIn": "淡入",
-    "trimFadeOut": "淡出"
+    "trimFadeOut": "淡出",
+    "folderAlreadyAdded": "文件夹中的音频均已添加",
+    "folderScanWarnings": "扫描完成，其中 {count} 个路径未能读取",
+    "removeFile": "移除文件",
+    "folderFileCount": "{count} 个文件"
   }
 }

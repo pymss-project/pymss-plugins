@@ -4,15 +4,16 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { useI18n } from 'vue-i18n'
 import { useMessage } from 'naive-ui'
-import { CloseCircleOutline, DocumentOutline, FolderOpenOutline, VolumeHighOutline } from '@vicons/ionicons5'
+import { DocumentOutline, FolderOpenOutline, VolumeHighOutline } from '@vicons/ionicons5'
 import { useSettingsStore } from '@/stores/settings'
 import AudioToolPanel from '@/features/audio-tools/shared/AudioToolPanel.vue'
 import AudioToolHeader from '@/features/audio-tools/shared/AudioToolHeader.vue'
+import AudioToolInputList from '@/features/audio-tools/shared/AudioToolInputList.vue'
 import { useAudioToolRuntime } from '@/features/audio-tools/runtime'
 import { remainingBatchInputs } from '@/features/audio-tools/batchInputs'
+import { useBatchInputs } from '@/features/audio-tools/useBatchInputs'
 import { loadAudioToolsState, updateAudioToolsState } from '@/features/audio-tools/state'
 
-type ScanResult = { files: string[]; warnings: string[] }
 type LoudnessMeasurement =
   | 'itu-bs1770-3'
   | 'rms'
@@ -25,8 +26,7 @@ const message = useMessage()
 const settings = useSettingsStore()
 const runtime = useAudioToolRuntime()
 const state = runtime.stateFor('loudness')
-const inputs = toolRef<string[]>('inputs', [])
-const inputScanning = ref(false)
+const { inputs, folders, scanning: folderScanning, fileCount, addFiles, pickFolder, remove, clear, prepare, settle } = useBatchInputs()
 const outputDir = toolRef('outputDir', settings.outputDir)
 const measurement = ref<LoudnessMeasurement>('itu-bs1770-3')
 const target = ref<number | null>(-23)
@@ -136,27 +136,7 @@ function selectMeasurement(value: LoudnessMeasurement) {
   if (definition) target.value = definition.defaultTarget
 }
 function fileName(path: string) { return path.split(/[\\/]/).filter(Boolean).pop() || path }
-function addInputs(paths: string[]) {
-  const current = new Set(inputs.value)
-  inputs.value = [...inputs.value, ...paths.filter(path => path && !current.has(path))]
-}
-async function pickFiles() { addInputs(await invoke<string[]>('pick_audio_files') || []) }
-async function pickFolder() {
-  const folder = await invoke<string | null>('pick_input_folder')
-  if (!folder) return
-  inputScanning.value = true
-  try {
-    const result = await invoke<ScanResult>('scan_audio_paths_with_options', { paths: [folder], recursive: true, sortFiles: true })
-    const before = inputs.value.length
-    addInputs(result.files || [])
-    const added = inputs.value.length - before
-    if (added) message.success(t('tools.folderScanned', { count: added }))
-    else message.info(t(result.files?.length ? 'tools.folderAlreadyAdded' : 'tools.folderEmpty'))
-    if (result.warnings?.length) message.warning(t('tools.folderScanWarnings', { count: result.warnings.length }))
-  } finally {
-    inputScanning.value = false
-  }
-}
+async function pickFiles() { addFiles(await invoke<string[]>('pick_audio_files') || []) }
 async function pickOutput() {
   const value = await invoke<string | null>('pick_output_folder')
   if (value) outputDir.value = value
@@ -167,9 +147,10 @@ async function pickReference() {
 }
 async function run() {
   if ((showsReference.value && !referencePath.value) || !parametersComplete.value) return
-  const submitted = new Set(inputs.value)
+  const batch = await prepare()
+  if (!batch.files.length) return
   const result = await runtime.execute('loudness', {
-    inputs: [...submitted],
+    inputs: batch.files,
     outputDir: outputDir.value,
     measurement: measurement.value,
     target: target.value,
@@ -180,7 +161,7 @@ async function run() {
     release: release.value,
     referencePath: referencePath.value,
   })
-  if (result?.operation === 'loudness') inputs.value = remainingBatchInputs(inputs.value, submitted, result)
+  if (result?.operation === 'loudness') settle(batch, remainingBatchInputs(batch.files, new Set(batch.files), result))
 }
 function measurementLabel(value: string) {
   const resolved = measurementAliases[value] || value
@@ -199,15 +180,15 @@ function levelLabel(value: string) {
       <div class="audio-tool-field-heading">
         <label>{{ t('tools.inputFiles') }}</label>
         <span style="display: inline-flex; align-items: center; gap: 10px">
-          {{ t('tools.selectedCount', { count: inputs.length }) }}
-          <n-button v-if="inputs.length > 0" text size="tiny" :disabled="state.anyBusy || inputScanning" @click="inputs = []">{{ t('tools.clearInputs') }}</n-button>
+          {{ t('tools.selectedCount', { count: fileCount }) }}
+          <n-button v-if="inputs.length > 0" text size="tiny" :disabled="state.anyBusy || folderScanning" @click="clear">{{ t('tools.clearInputs') }}</n-button>
         </span>
       </div>
       <div class="audio-tool-picker-grid">
-        <button class="audio-tool-picker" :disabled="state.anyBusy" @click="pickFiles"><n-icon :component="DocumentOutline" size="20" />{{ inputs.length ? t('tools.addFiles') : t('tools.chooseFiles') }}</button>
-        <button class="audio-tool-picker" :disabled="state.anyBusy || inputScanning" @click="pickFolder"><n-icon :component="FolderOpenOutline" size="20" />{{ t('tools.addInputFolder') }}</button>
+        <button class="audio-tool-picker" :disabled="state.anyBusy || folderScanning" @click="pickFiles"><n-icon :component="DocumentOutline" size="20" />{{ inputs.length ? t('tools.addFiles') : t('tools.chooseFiles') }}</button>
+        <button class="audio-tool-picker" :disabled="state.anyBusy || folderScanning" @click="pickFolder"><n-icon :component="FolderOpenOutline" size="20" />{{ t('tools.addInputFolder') }}</button>
       </div>
-      <div v-if="inputs.length" class="audio-tool-files"><div v-for="path in inputs" :key="path"><span :title="path">{{ fileName(path) }}</span><button :title="t('tools.removeFile')" :disabled="state.anyBusy" @click="inputs = inputs.filter(item => item !== path)"><n-icon :component="CloseCircleOutline" /></button></div></div>
+      <AudioToolInputList :inputs="inputs" :folders="folders" :disabled="state.anyBusy || folderScanning" @remove="remove" />
     </div>
 
     <div class="audio-tool-field"><label>{{ t('tools.outputDirectory') }}</label><div class="audio-tool-path"><n-input :value="outputDir" readonly :placeholder="t('tools.chooseOutputDirectory')" /><n-button secondary :disabled="state.anyBusy" @click="pickOutput"><template #icon><n-icon :component="FolderOpenOutline" /></template>{{ t('common.browse') }}</n-button></div></div>
@@ -238,7 +219,7 @@ function levelLabel(value: string) {
     </div>
 
     <n-alert type="info" :bordered="false">{{ t('tools.loudnessOutputHint') }}</n-alert>
-    <div class="audio-tool-actions"><n-button type="primary" :loading="state.busy" :disabled="state.anyBusy || !inputs.length || !outputDir || (showsReference && !referencePath) || !parametersComplete" @click="run">{{ t('tools.startLoudness') }}</n-button></div>
+    <div class="audio-tool-actions"><n-button type="primary" :loading="state.busy" :disabled="state.anyBusy || folderScanning || !inputs.length || !outputDir || (showsReference && !referencePath) || !parametersComplete" @click="run">{{ t('tools.startLoudness') }}</n-button></div>
 
     <template #result="{ result }">
       <section v-if="result.operation === 'loudness'" class="tool-result-stack">

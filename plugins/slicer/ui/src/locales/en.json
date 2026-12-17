@@ -116,6 +116,10 @@
     "unknownWorkerOutput": "unknown text",
     "waiting": "Configure the tool to begin",
     "waitingForProgress": "Preparing processing resources",
-    "workerProtocolError": "Worker communication parsing failed after non-protocol output was detected: “{output}”. Restart the application and try again; open the full debug log if the problem persists."
+    "workerProtocolError": "Worker communication parsing failed after non-protocol output was detected: “{output}”. Restart the application and try again; open the full debug log if the problem persists.",
+    "folderAlreadyAdded": "All audio files in the folder have already been added",
+    "folderScanWarnings": "Folder scan completed with {count} unreadable path(s)",
+    "removeFile": "Remove file",
+    "folderFileCount": "{count} file(s)"
   }
 }

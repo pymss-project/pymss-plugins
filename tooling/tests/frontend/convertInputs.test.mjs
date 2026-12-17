@@ -6,6 +6,7 @@ import ts from 'typescript'
 import { ref } from 'vue'
 import { parse } from 'vue/compiler-sfc'
 import { remainingBatchInputs } from '../../frontend/src/features/audio-tools/batchInputs.ts'
+import { loadBatchInputs } from './batchInputsHarness.mjs'
 
 const script = parse(readFileSync(new URL('../../../plugins/convert/ui/src/ConvertTool.vue', import.meta.url), 'utf8')).descriptor.scriptSetup.content
 const source = ts.createSourceFile('convert.ts', script, ts.ScriptTarget.Latest, true)
@@ -14,7 +15,8 @@ const code = ts.transpileModule(run.getText(source), { compilerOptions: { target
 
 function converter(result, selected = ['a.wav', 'b.wav']) {
   const calls = []
-  const state = { remainingBatchInputs, inputs: ref([...selected]), outputDir: ref('/output'), outputFormat: ref('mp3'),
+  const batch = loadBatchInputs({ values: new Map([['inputs', ref([...selected])]]) }).useBatchInputs()
+  const state = { remainingBatchInputs, prepare: batch.prepare, settle: batch.settle, inputs: batch.inputs, outputDir: ref('/output'), outputFormat: ref('mp3'),
     sampleRate: ref(48000), channels: ref(2), wavBitDepth: ref('PCM-24'), flacBitDepth: ref('16-bit'),
     mp3BitRate: ref('320k'), oggBitRate: ref('450k'),
     runtime: { async execute(tool, payload) { calls.push({ tool, payload }); return typeof result === 'function' ? await result() : result } },
@@ -51,6 +53,7 @@ test('files added while conversion completes are not cleared or included in its 
   let finish
   const h = converter(() => new Promise(resolve => { finish = resolve }))
   const task = h.run()
+  await new Promise(setImmediate)
   h.inputs.value.push('next.wav')
   assert.deepEqual(Array.from(h.calls[0].payload.inputs), ['a.wav', 'b.wav'])
   finish({ operation: 'convert', succeeded: 2, failed: [] })

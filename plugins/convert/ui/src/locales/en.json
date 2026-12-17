@@ -118,6 +118,7 @@
     "unknownWorkerOutput": "unknown text",
     "waiting": "Configure the tool to begin",
     "waitingForProgress": "Preparing processing resources",
-    "workerProtocolError": "Worker communication parsing failed after non-protocol output was detected: “{output}”. Restart the application and try again; open the full debug log if the problem persists."
+    "workerProtocolError": "Worker communication parsing failed after non-protocol output was detected: “{output}”. Restart the application and try again; open the full debug log if the problem persists.",
+    "folderFileCount": "{count} file(s)"
   }
 }

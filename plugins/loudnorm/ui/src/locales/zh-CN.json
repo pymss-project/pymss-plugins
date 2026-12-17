@@ -133,6 +133,7 @@
     "unknownWorkerOutput": "未知文本",
     "waiting": "配置参数后开始处理",
     "waitingForProgress": "正在准备处理资源",
-    "workerProtocolError": "Worker 通信解析失败，检测到非协议输出“{output}”。请重新启动应用后重试；若问题持续，请在调试页面查看完整日志。"
+    "workerProtocolError": "Worker 通信解析失败，检测到非协议输出“{output}”。请重新启动应用后重试；若问题持续，请在调试页面查看完整日志。",
+    "folderFileCount": "{count} 个文件"
   }
 }

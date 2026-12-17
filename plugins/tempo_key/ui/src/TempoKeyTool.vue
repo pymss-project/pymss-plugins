@@ -6,47 +6,28 @@ import { ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { useI18n } from 'vue-i18n'
 import { useMessage } from 'naive-ui'
-import { CloseCircleOutline, CopyOutline, DocumentOutline, FolderOpenOutline, PulseOutline } from '@vicons/ionicons5'
+import { CopyOutline, DocumentOutline, FolderOpenOutline, PulseOutline } from '@vicons/ionicons5'
 import AudioToolPanel from '@/features/audio-tools/shared/AudioToolPanel.vue'
 import AudioToolHeader from '@/features/audio-tools/shared/AudioToolHeader.vue'
+import AudioToolInputList from '@/features/audio-tools/shared/AudioToolInputList.vue'
 import { knownFailure, useAudioToolRuntime } from '@/features/audio-tools/runtime'
 import { remainingBatchInputs } from '@/features/audio-tools/batchInputs'
+import { useBatchInputs } from '@/features/audio-tools/useBatchInputs'
 import type { AudioToolFailure, TempoKeyItem } from '@/features/audio-tools/types'
 
-type ScanResult = { files: string[]; warnings: string[] }
 const { t } = useI18n()
 const message = useMessage()
 const runtime = useAudioToolRuntime()
 const state = runtime.stateFor('tempo_key')
-const inputs = toolRef<string[]>('inputs', [])
-const inputScanning = ref(false)
+const { inputs, folders, scanning: folderScanning, fileCount, addFiles, pickFolder, remove, clear, prepare, settle } = useBatchInputs()
 
 function fileName(path: string) { return path.split(/[\\/]/).filter(Boolean).pop() || path }
-function addInputs(paths: string[]) {
-  const current = new Set(inputs.value)
-  inputs.value = [...inputs.value, ...paths.filter(path => path && !current.has(path))]
-}
-async function pickFiles() { addInputs(await invoke<string[]>('pick_audio_files') || []) }
-async function pickFolder() {
-  const folder = await invoke<string | null>('pick_input_folder')
-  if (!folder) return
-  inputScanning.value = true
-  try {
-    const result = await invoke<ScanResult>('scan_audio_paths_with_options', { paths: [folder], recursive: true, sortFiles: true })
-    const before = inputs.value.length
-    addInputs(result.files || [])
-    const added = inputs.value.length - before
-    if (added) message.success(t('tools.folderScanned', { count: added }))
-    else message.info(t(result.files?.length ? 'tools.folderAlreadyAdded' : 'tools.folderEmpty'))
-    if (result.warnings?.length) message.warning(t('tools.folderScanWarnings', { count: result.warnings.length }))
-  } finally {
-    inputScanning.value = false
-  }
-}
+async function pickFiles() { addFiles(await invoke<string[]>('pick_audio_files') || []) }
 async function run() {
-  const submitted = new Set(inputs.value)
-  const result = await runtime.execute('tempo_key', { inputs: [...submitted] })
-  if (result?.operation === 'tempo_key') inputs.value = remainingBatchInputs(inputs.value, submitted, result)
+  const batch = await prepare()
+  if (!batch.files.length) return
+  const result = await runtime.execute('tempo_key', { inputs: batch.files })
+  if (result?.operation === 'tempo_key') settle(batch, remainingBatchInputs(batch.files, new Set(batch.files), result))
 }
 // rba reports libKeyFinder names ("Bb minor"); "silence" means no tonal content.
 function keyLabel(key: string) { return key === 'silence' ? t('tools.tempo_keySilence') : key }
@@ -73,19 +54,19 @@ async function copyItems(items: TempoKeyItem[]) {
       <div class="audio-tool-field-heading">
         <label>{{ t('tools.inputFiles') }}</label>
         <span style="display: inline-flex; align-items: center; gap: 10px">
-          {{ t('tools.selectedCount', { count: inputs.length }) }}
-          <n-button v-if="inputs.length > 0" text size="tiny" :disabled="state.anyBusy || inputScanning" @click="inputs = []">{{ t('tools.clearInputs') }}</n-button>
+          {{ t('tools.selectedCount', { count: fileCount }) }}
+          <n-button v-if="inputs.length > 0" text size="tiny" :disabled="state.anyBusy || folderScanning" @click="clear">{{ t('tools.clearInputs') }}</n-button>
         </span>
       </div>
       <div class="audio-tool-picker-grid">
-        <button class="audio-tool-picker" :disabled="state.anyBusy" @click="pickFiles"><n-icon :component="DocumentOutline" size="20" />{{ inputs.length ? t('tools.addFiles') : t('tools.chooseFiles') }}</button>
-        <button class="audio-tool-picker" :disabled="state.anyBusy || inputScanning" @click="pickFolder"><n-icon :component="FolderOpenOutline" size="20" />{{ t('tools.addInputFolder') }}</button>
+        <button class="audio-tool-picker" :disabled="state.anyBusy || folderScanning" @click="pickFiles"><n-icon :component="DocumentOutline" size="20" />{{ inputs.length ? t('tools.addFiles') : t('tools.chooseFiles') }}</button>
+        <button class="audio-tool-picker" :disabled="state.anyBusy || folderScanning" @click="pickFolder"><n-icon :component="FolderOpenOutline" size="20" />{{ t('tools.addInputFolder') }}</button>
       </div>
-      <div v-if="inputs.length" class="audio-tool-files"><div v-for="path in inputs" :key="path"><span :title="path">{{ fileName(path) }}</span><button :title="t('tools.removeFile')" :disabled="state.anyBusy" @click="inputs = inputs.filter(item => item !== path)"><n-icon :component="CloseCircleOutline" /></button></div></div>
+      <AudioToolInputList :inputs="inputs" :folders="folders" :disabled="state.anyBusy || folderScanning" @remove="remove" />
     </div>
 
     <small class="audio-tool-hint">{{ t('tools.tempo_keyEngineHint') }}</small>
-    <div class="audio-tool-actions"><n-button type="primary" :loading="state.busy" :disabled="state.anyBusy || !inputs.length" @click="run">{{ t('tools.tempo_keyStart') }}</n-button></div>
+    <div class="audio-tool-actions"><n-button type="primary" :loading="state.busy" :disabled="state.anyBusy || folderScanning || !inputs.length" @click="run">{{ t('tools.tempo_keyStart') }}</n-button></div>
 
     <template #result="{ result }">
       <section v-if="result.operation === 'tempo_key'" class="tool-result-stack">
